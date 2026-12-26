@@ -172,11 +172,11 @@ export class HudHd extends Hud {
   }
   /** A skill: slanted key badge, then a power bar. Full always means ready. */
   private power(name: string, key: string, x: number, y: number, w: number, h: number, v: number, mood: Mood, col: string, cuts: number, age: number, beat: number) {
-    const { ctx: c, u } = this, badge = 60 * u, bx = x + badge, bw = w - badge, s = h * LEAN, pop = Math.max(0, 1 - age / 0.3), lit = mood === 'full' || mood === 'use';
+    const { ctx: c, u } = this, badge = 68 * u, bx = x + badge, bw = w - badge, s = h * LEAN, pop = Math.max(0, 1 - age / 0.3), lit = mood === 'full' || mood === 'use';
     const tone = mood === 'off' ? BAD : col;
     this.slash(x - 3 * u, y - 3 * u, w + 6 * u, h + 6 * u); c.fillStyle = INK; c.fill();
     this.slash(x, y, badge - 1 * u, h); c.fillStyle = mood === 'use' ? col : mood === 'off' ? BAD : mood === 'full' ? CREAM : DIM; c.fill();
-    this.word(key, x + badge / 2 + 0.5 * u, y + h / 2, 12.5, INK, 'center');
+    this.word(key, x + badge / 2 + 1 * u, y + h / 2, 12, INK, 'center');
     c.save(); c.translate(bx - s + 5 * u, y); this.slash(0, 0, bw + s - 5 * u, h);
     c.fillStyle = mood === 'off' ? '#45181a' : NONE; c.fill();
     c.save(); c.clip();
@@ -186,10 +186,11 @@ export class HudHd extends Hud {
     c.fillStyle = mood === 'use' ? CREAM : this.paint('p' + tone + (lit ? 1 : 0), W, tone, mood === 'off' ? '#a3241f' : tone); c.globalAlpha = lit || mood === 'off' ? 1 : 0.62; c.fillRect(0, 0, W, h); c.globalAlpha = 1;
     c.fillStyle = 'rgba(255,255,255,.28)'; c.fillRect(0, 0, W, h * 0.3);
     if (pop > 0) { c.globalAlpha = pop; c.fillStyle = '#ffffff'; c.fillRect(0, 0, W, h); c.globalAlpha = 1; }
-    this.fast(name, s + 9 * u, h / 2, 13, INK);
+    this.fast(name, s + 9 * u, h / 2, 13, mood === 'off' ? CREAM : INK);
     c.restore();
     c.lineWidth = 3 * u; c.strokeStyle = INK;
-    for (let i = 1; i < cuts; i++) { const q = s + ((W - s) * i) / cuts; c.beginPath(); c.moveTo(q, 0); c.lineTo(q - s, h); c.stroke(); }
+    const free = s * 2 + 12 * u + this.wide(name, 13); // cuts keep clear of the word
+    for (let i = 1; i < cuts; i++) { const q = s + ((W - s) * i) / cuts; if (q < free) continue; c.beginPath(); c.moveTo(q, 0); c.lineTo(q - s, h); c.stroke(); }
     this.slash(0, 0, W, h);
     if (lit) this.neon(mood === 'use' ? CREAM : col, 2, mood === 'use' ? 1.4 : 0.8 + pop); else if (mood === 'off') this.neon(BAD, 2, beat); 
     c.restore();
@@ -314,7 +315,7 @@ export class HudHd extends Hud {
     [String(Math.floor(t / 60)), ':', ...String(t % 60).padStart(2, '0')].forEach((s, i) => this.word(s, mid + [-31, -13.5, 6, 29][i] * u * (1 + thump * 0.08), 30 * u, 36 * (1 + thump * 0.08), CREAM, 'center'));
     if (me.run !== n.run) { n.run = me.run; n.runAge = 0; } else n.runAge += dt;
     if (me.run > 0) { // kills in this life, and what the next one is worth
-      const k = spring(n.runAge / 0.24), y = th + 25 * u, w = 158 * u, h = 30 * u;
+      const k = spring(n.runAge / 0.24), y = th + 25 * u, w = 184 * u, h = 30 * u;
       c.save(); c.translate(mid, y); c.scale(k, k);
       this.slash(-w / 2, -h / 2, w, h); c.fillStyle = INK; c.fill(); this.neon(GOLD, 2, 0.5 + Math.max(0, 1 - n.runAge) * 1.2);
       this.slash(-w / 2, -h / 2, 44 * u, h); c.fillStyle = GOLD; c.fill();
@@ -388,9 +389,9 @@ export class HudHd extends Hud {
     n.hp = hp < n.hp ? hp : n.hp + (hp - n.hp) * near(7);
     if ((n.lostWait -= dt) <= 0) n.lost = Math.max(n.hp, n.lost - dt * 0.7);
     const bad = hp * MAX_HP < LOW_HP, warn = !bad && hp <= 0.6, healing = n.heal < 0.9, want = bad ? 2 : warn ? 1 : 0;
-    n.mix.forEach((v, i) => { n.mix[i] = v + ((i === want ? 1 : 0) - v) * near(7); });
+    n.mix.forEach((v, i) => { n.mix[i] = v + ((i === want ? 1 : 0) - v) * near(16); });
     const goal = healing ? HEAL : [FINE, WARN, BAD][want];
-    n.col.forEach((v, i) => { n.col[i] = v + (parseInt(goal.slice(1 + i * 2, 3 + i * 2), 16) - v) * near(9); });
+    n.col.forEach((v, i) => { n.col[i] = v + (parseInt(goal.slice(1 + i * 2, 3 + i * 2), 16) - v) * near(20); });
     const col = `rgb(${n.col.map(Math.round).join()})`, pulse = bad ? 0.5 + 0.5 * Math.sin(time * 9) : 0, flash = Math.max(0, 1 - n.hit / 0.26);
 
     const x0 = x + 92 * u, shake = flash * Math.sin(n.hit * 90) * 4 * u, y = top + 8 * u;
@@ -433,7 +434,7 @@ export class HudHd extends Hud {
 
     // The hit: a slanted flash where the bar now ends, and squares flying off.
     const hx = spot(hp) - s / 2;
-    if (flash > 0) for (const [len, wide, lean, col2] of [[46, 9, 1, '#ffffff'], [34, 6, 1.7, '#ffe08a'], [26, 5, 0.2, col]] as [number, number, number, string][]) {
+    if (flash > 0) for (const [len, wide, lean, col2] of [[66, 15, 1, '#ffffff'], [48, 8, 1.9, '#ffe08a'], [36, 7, 0.1, col]] as [number, number, number, string][]) {
       const L = len * u * (0.6 + 0.4 * out(n.hit / 0.08)), k = lean * LEAN; c.globalAlpha = flash;
       this.poly(col2, hx + L * k, h / 2 - L, hx + wide * u * flash, h / 2, hx - L * k, h / 2 + L, hx - wide * u * flash, h / 2);
     }
