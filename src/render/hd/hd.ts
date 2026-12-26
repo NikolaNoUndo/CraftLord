@@ -371,6 +371,7 @@ export class HdView extends View {
       m.tilt.rotation.set(v.pitch + Math.sin(time * 1.7 + p.id * 2) * 0.02, 0, -v.bank - v.roll + Math.sin(time * 1.3 + p.id) * 0.03);
       m.prop.rotation.z = time * 23;
       wave(m.scarf, time + p.id, -v.bank);
+      m.head.rotation.set(-0.04, -v.bank * 0.35, v.bank * 0.3); // looks into the turn, stays level
       m.mood(v.flash, p.shield > 0 ? 0.8 + 0.2 * Math.sin(time * 12) : 0, p.hp);
       m.lamps.color.setScalar(Math.sin(time * 5 + p.id) > 0.2 ? 1 : 0.45);
       this.drawRibbon(m.trail, v);
