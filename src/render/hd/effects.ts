@@ -100,7 +100,7 @@ export class Effects {
             float sp=length(vel), len=a3.z>0.?a3.z:clamp(sp*.045,1.6,11.); vec3 d=vel/max(sp,.001), s=cross(d,normalize(p-cameraPosition)); s/=max(length(s),.05);
             p+=d*position.y*len*.5+s*position.x*max(size,away*.0021); gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);
           } else if(kind>3.5&&kind<4.5){ p.xz+=position.xy*size; gl_Position=projectionMatrix*viewMatrix*vec4(p,1.); }
-          else { vec4 v=viewMatrix*vec4(p,1.); v.xy+=position.xy*size; near=smoothstep(24.,95.,-v.z); gl_Position=projectionMatrix*v; }
+          else { vec4 v=viewMatrix*vec4(p,1.); v.xy+=position.xy*size; near=smoothstep(55.,150.,-v.z); gl_Position=projectionMatrix*v; }
         }`,
       fragmentShader: `uniform float uNow; uniform sampler2D uNoise; varying vec2 q; varying vec4 col; varying vec4 k; varying vec3 sv; varying float near;
         // From dull red through orange to white-hot.
@@ -143,7 +143,8 @@ export class Effects {
         void main(){ float age=uNow-d0.w, t=age/d1.w; if(t<0.||t>=1.){ gl_Position=vec4(2.,2.,2.,1.); return; }
           vec3 ax=normalize(vec3(sin(d2.w*7.),cos(d2.w*5.)*.6,sin(d2.w*3.)+.2)); float an=d2.w*9.+age*(6.+fract(d2.w*3.7)*9.), s=sin(an), q=1.-cos(an);
           mat3 m=mat3(q*ax.x*ax.x+cos(an),q*ax.x*ax.y+ax.z*s,q*ax.z*ax.x-ax.y*s, q*ax.x*ax.y-ax.z*s,q*ax.y*ax.y+cos(an),q*ax.y*ax.z+ax.x*s, q*ax.z*ax.x+ax.y*s,q*ax.y*ax.z-ax.x*s,q*ax.z*ax.z+cos(an));
-          vec3 p=d0.xyz+d1.xyz*(1.-exp(-${DEBRIS.drag.toFixed(1)}*age))/${DEBRIS.drag.toFixed(1)}+m*(position*d2.xyz)*smoothstep(1.,.72,t); p.y-=${(DEBRIS.fall / 2).toFixed(1)}*age*age;
+          vec3 mid=d0.xyz+d1.xyz*(1.-exp(-${DEBRIS.drag.toFixed(1)}*age))/${DEBRIS.drag.toFixed(1)}; mid.y-=${(DEBRIS.fall / 2).toFixed(1)}*age*age;
+          vec3 p=mid+m*(position*d2.xyz)*smoothstep(1.,.72,t)*smoothstep(35.,110.,distance(mid,cameraPosition));
           vec3 n=m*normalize(normal/d2.xyz); float l=max(dot(n,uSun),0.), h=n.y*.5+.5; vec3 v=normalize(cameraPosition-p);
           c=d3.rgb*(vec3(1.35,1.2,.98)*l+mix(vec3(.24,.25,.22),vec3(.42,.5,.62),h))+vec3(.4)*pow(max(dot(reflect(-uSun,n),v),0.),18.);
           c+=vec3(3.2,1.1,.15)*d3.w*exp(-age*5.); gl_Position=projectionMatrix*viewMatrix*vec4(p,1.); }`,
@@ -183,12 +184,12 @@ export class Effects {
     this.blasts.push({ x, y, at: this.now + wait, power: s });
     // The fireball: burns first, then the same clouds are dark smoke, then grey.
     for (let i = 0; i < n(15); i++) {
-      const [dx, dy, dz] = dir(0.8), v = (22 + Math.random() * 78) * s, dark = 0.05 + Math.random() * 0.09;
-      this.add(PUFF, { x: x + dx * 3, y: y + dy * 3, z: z + dz * 3, vx: dx * v + ox, vy: dy * v + oy, vz: dz * v + 8, wait: wait + Math.random() * 0.05, life: 0.55 + Math.random() * 0.45, size: 4.5 * s, grow: (11 + Math.random() * 9) * s, drag: 4, fall: 16, a: 0.8, c: [dark, dark * 0.95, dark * 0.95], hot: 0.95 + Math.random() * 0.22 });
+      const [dx, dy, dz] = dir(0.8), v = (20 + Math.random() * 64) * s, dark = 0.05 + Math.random() * 0.09;
+      this.add(PUFF, { x: x + dx * 3, y: y + dy * 3, z: z + dz * 3, vx: dx * v + ox, vy: dy * v + oy, vz: dz * v + 8, wait: wait + Math.random() * 0.05, life: 0.45 + Math.random() * 0.4, size: 4.5 * s, grow: (9 + Math.random() * 7.5) * s, drag: 4, fall: 16, a: 0.8, c: [dark, dark * 0.95, dark * 0.95], hot: 0.95 + Math.random() * 0.22 });
     }
     for (let i = 0; i < n(7); i++) { // light smoke that stays a moment longer
       const [dx, dy, dz] = dir(0.6), v = (12 + Math.random() * 34) * s, g = 0.2 + Math.random() * 0.14;
-      this.add(PUFF, { x: x + dx * 5, y: y + dy * 5, z: z + dz * 4, vx: dx * v + ox * 0.6, vy: dy * v + oy * 0.6, vz: 8, wait: wait + 0.12 + Math.random() * 0.2, life: 0.8 + Math.random() * 0.4, size: 6 * s, grow: 17 * s, drag: 2.6, fall: 10, a: 0.36, c: [g, g * 0.98, g] });
+      this.add(PUFF, { x: x + dx * 5, y: y + dy * 5, z: z + dz * 4, vx: dx * v + ox * 0.6, vy: dy * v + oy * 0.6, vz: 8, wait: wait + 0.12 + Math.random() * 0.2, life: 0.65 + Math.random() * 0.35, size: 5.5 * s, grow: 14 * s, drag: 2.6, fall: 10, a: 0.36, c: [g, g * 0.98, g] });
     }
     for (let i = 0; i < n(30); i++) {
       const [dx, dy, dz] = dir(0.85), v = (90 + Math.random() * 230) * s;
@@ -227,9 +228,9 @@ export class Effects {
     const ox = v[0] * 0.75, oy = v[1] * 0.75;
     this.add(RING, { x, y, z, vx: ox, vy: oy, life: 0.45, size: 6, grow: 40, c: [3.4, 2.3, 0.8], a: 0.6 });
     this.add(GLOW, { x, y, z, vx: ox, vy: oy, life: 0.3, size: 34, c: [2.4, 1.6, 0.6], a: 0.6 });
-    for (let i = 0; i < 18; i++) {
-      const a = i * 0.698 + Math.random() * 0.4, s = 40 + Math.random() * 85;
-      this.add(STAR, { x, y, z, vx: Math.cos(a) * s + ox, vy: Math.sin(a) * s + oy, vz: 10 + Math.random() * 50, wait: Math.random() * 0.12, life: 0.4 + Math.random() * 0.4, size: 2.2 + Math.random() * 2.4, drag: 3.2, c: i % 4 ? [4.4, 2.9, 0.8] : [4, 4, 3.6], hot: 1 });
+    for (let i = 0; i < 8; i++) {
+      const a = i * 0.785 + Math.random() * 0.4, s = 40 + Math.random() * 85;
+      this.add(STAR, { x, y, z, vx: Math.cos(a) * s + ox, vy: Math.sin(a) * s + oy, vz: 10 + Math.random() * 50, wait: Math.random() * 0.12, life: 0.4 + Math.random() * 0.4, size: 1.8 + Math.random() * 1.5, drag: 3.2, c: i % 4 ? [4.4, 2.9, 0.8] : [4, 4, 3.6], hot: 1 });
     }
   }
 
@@ -253,7 +254,7 @@ export class Effects {
       each(0, boost ? 85 : 45, (at) => this.add(PUFF, { ...at(rnd() * 1.5, 26), z: z + rnd() * 1.5, vx: p.vx * 0.16 + rnd() * 16, vy: p.vy * 0.16 + rnd() * 16, vz: rnd() * 8, life: 0.2 + Math.random() * 0.14, size: 1.5, grow: 5.6, drag: 2, a: 0.26, c: [0.6, 0.77, 0.9], hot: boost ? 0.34 : 0 }));
     }
     if (p.drifting && Math.abs(p.slip) > 40) { const f = Math.min(1, Math.abs(p.slip) / 130); each(1, 54, (at) => { const s = (Math.random() < 0.5 ? -1 : 1) * (7 + Math.random() * 11); this.add(PUFF, { ...at(s, 5 + Math.random() * 6), z: z + 3 - s * Math.sin(v.bank), vx: p.vx * 0.22 + rnd() * 10, vy: p.vy * 0.22 + rnd() * 10, vz: 4, life: 0.5 + Math.random() * 0.2, size: 2.2, grow: 8.5, drag: 1.6, a: 0.15 * f, c: [0.86, 0.92, 0.98] }); }); }
-    if (p.weapon !== 'gun') each(2, 11, (at) => this.add(STAR, { ...at(rnd() * 32, rnd() * 20), z: z + 6 + rnd() * 6, vx: p.vx * 0.7, vy: p.vy * 0.7, vz: 6, life: 0.34, size: 2.1 + Math.random() * 1.2, c: [4.4, 2.9, 0.8], a: 0.9, hot: 1 }));
+    if (p.weapon !== 'gun') each(2, 5, (at) => this.add(STAR, { ...at(rnd() * 32, rnd() * 20), z: z + 6 + rnd() * 6, vx: p.vx * 0.7, vy: p.vy * 0.7, vz: 6, life: 0.34, size: 2.1 + Math.random() * 1.2, c: [4.4, 2.9, 0.8], a: 0.9, hot: 1 }));
     if (p.hp <= MAX_HP / 2) {
       const bad = p.hp < LOW_HP, g = bad ? 0.055 : 0.2;
       each(3, bad ? 38 : 20, (at) => this.add(PUFF, { ...at(rnd() * 3, 4), z: z + 4, vx: p.vx * 0.2 + rnd() * 10, vy: p.vy * 0.2 + rnd() * 10, vz: 8, life: (bad ? 0.75 : 0.6) + Math.random() * 0.25, size: 1.9, grow: bad ? 8 : 6.5, drag: 1.4, fall: 14, a: bad ? 0.55 : 0.36, c: [g, g * 0.98, g] }));
