@@ -59,7 +59,7 @@ tr.me td { color: var(--ink); background: var(--sun); font-weight: 700; }
 @media (max-width: 1120px) { #title { padding-bottom: 72px; } }
 @media (max-width: 600px), (max-height: 700px) { .dock { gap: 10px; } th, td { padding: 1px 8px; font-size: 14px; } #title.end h1 { display: none; } #title { padding-top: 14px; } }
 
-#toast { position: fixed; left: 50%; top: 16px; transform: translateX(-50%); z-index: 3; margin: 0; padding: 8px 16px; max-width: calc(100vw - 24px); background: var(--ink); color: var(--paper); font-weight: 700; text-align: center; pointer-events: none; }
+#toast { position: fixed; left: 50%; top: 32%; transform: translateX(-50%); z-index: 3; margin: 0; padding: 8px 16px; max-width: calc(100vw - 24px); background: var(--ink); color: var(--paper); font-weight: 700; text-align: center; pointer-events: none; }
 
 /* ---- the 3D HD look: flat shapes in ink, cream and coral ---------------------- */
 body.hd { --ink: #161c20; --paper: #fbf4e2; --coral: #d9483b; --soft: #343c41; background: #93bcd8; font: 700 16px/1.35 Jost, "Century Gothic", sans-serif; }
