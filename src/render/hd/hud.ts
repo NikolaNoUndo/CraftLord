@@ -1,6 +1,6 @@
-// The HUD for the HD view. Flat, solid shapes in three colours: ink, cream and
-// coral. Any other colour means something: a pilot, a weapon, the gold window.
-import { LOW_HP, MAX_HP, PERFECT, RESPAWN, ROLL, WEAPON_TIME, WORLD, ZEP, tune, worth } from '../../sim/config';
+// The HUD for the HD view: slanted plates of ink with bright bars. Colour always
+// means something: a pilot, a weapon, a skill, or how well your plane is doing.
+import { LOW_HP, MATCH_TIME, MAX_HP, PERFECT, RESPAWN, ROLL, WEAPON_TIME, WORLD, ZEP, tune, worth } from '../../sim/config';
 import { type Plane, type Sim, type Weapon, angleTo, wrap } from '../../sim/sim';
 import { Hud, WEAPONS, ranking } from '../hud';
 import { type GameMap, LAND } from '../map';
@@ -8,7 +8,8 @@ import { PICK_COLOR } from '../sprites';
 import type { View } from '../view';
 import { COATS } from './models';
 
-const INK = '#161c20', CREAM = '#fbf4e2', CORAL = '#d9483b', GOLD = '#f2b134', DIM = '#8e8d84', DARK = '#5e1f1b', NONE = '#343c41';
+const INK = '#161c20', CREAM = '#fbf4e2', CORAL = '#d9483b', GOLD = '#f2b134', DIM = '#8e8d84', NONE = '#2b343a';
+const FINE = '#35d3e8', WARN = '#ffb52e', BAD = '#ff4338', HEAL = '#86f59b';
 const LEAN = 0.42; // how much the slanted ends lean, as a share of the height
 
 /** A pilot's colour, light enough to read on ink. */
@@ -46,7 +47,9 @@ const ICONS: Record<Icon, (c: CanvasRenderingContext2D) => void> = {
 };
 
 interface Row { y: number; score: number; pop: number; hp: number }
-const start = () => ({ hp: 0, lost: 0, low: 0, boost: 1, drift: 1, roll: 1, heat: 0, ready: [9, 9, 9, 9], was: [1, 1, 1], weapon: 'gun' as Weapon, weaponAge: 9, run: 0, runAge: 9, aim: -1, aimAge: 0, ring: 0, ringAt: 0, ringHit: 0, dead: 0, big: undefined as unknown, hint: '', hintAge: 0, second: -1, tick: 9 });
+interface Bit { x: number; y: number; vx: number; vy: number; r: number; left: number; col: string }
+const start = () => ({ hp: 1, lost: 1, lostWait: 0, last: -1, hit: 9, heal: 9, mix: [1, 0, 0], col: [53, 211, 232], low: 0, late: 0, boost: 1, drift: 1, roll: 1, gun: 1, ready: [9, 9, 9, 9], was: [1, 1, 1, 1], weapon: 'gun' as Weapon, weaponAge: 9, run: 0, runAge: 9, aim: -1, aimAge: 0, ring: 0, ringAt: 0, ringHit: 0, dead: 0, hint: '', hintAge: 0, second: -1, tick: 9, rear: 9, rearAt: undefined as unknown });
+type Mood = 'load' | 'full' | 'use' | 'off';
 
 export class HudHd extends Hud {
   private u = 1;
@@ -54,16 +57,18 @@ export class HudHd extends Hud {
   private rows: (Row | undefined)[] = [];
   private feedY = new WeakMap<object, number>();
   private now = start();
+  private bits: Bit[] = []; // squares that fly off the life bar
+  private paints = new Map<string, CanvasGradient>();
   private land?: HTMLCanvasElement;
 
   resize(w: number, h: number, dpr: number) {
     const c = this.canvas, d = Math.min(dpr, Math.sqrt(8e6 / Math.max(1, w * h))), css = Math.min(1.6, Math.max(0.78, Math.min(h / 820, w / 1150)));
     c.width = Math.max(1, Math.round(w * d)); c.height = Math.max(1, Math.round(h * d));
     c.style.width = w + 'px'; c.style.height = h + 'px';
-    this.u = d * css; this.art.clear();
+    this.u = d * css; this.art.clear(); this.paints.clear();
     document.documentElement.style.setProperty('--u', css.toFixed(3) + 'px'); // buttons line up with the HUD
   }
-  reset() { super.reset(); this.rows = []; this.now = start(); this.mark = this.pain = 0; }
+  reset() { super.reset(); this.rows = []; this.bits = []; this.now = start(); this.mark = this.pain = 0; }
   fontReady() { super.fontReady(); this.art.clear(); }
 
   /** A flat little map in quiet colours, so the dots stand out. */
@@ -117,44 +122,90 @@ export class HudHd extends Hud {
       if (a > 0) { c.fillStyle = on; c.fillRect(q, y, b * a, h); }
     }
   }
-  /** A card like a speech bubble. (x, y) is the tip of its pointer. */
-  private bubble(text: string, x: number, y: number, size: number, up: boolean, scale: number, badge?: string) {
-    if (scale <= 0.01) return;
-    const { ctx: c, u } = this, W = this.canvas.width, h = size * 1.75 * u, tip = 15 * u, mark = badge ? size * 0.72 * u : 0;
-    const w = this.wide(text, size) + size * 1.5 * u + (mark ? mark + size * 0.45 * u : 0), b = Math.max(2, size * 0.1 * u);
-    const cx = Math.min(W - w / 2 - 12 * u, Math.max(w / 2 + 12 * u, x)) - x, cy = up ? tip + h / 2 : -tip - h / 2, d = up ? 1 : -1;
-    c.save(); c.translate(x, y); c.scale(scale, scale);
-    this.poly(INK, -11 * u, d * (tip + b), 11 * u, d * (tip + b), 0, 0);
-    c.fillStyle = INK; c.fillRect(cx - w / 2 - b, cy - h / 2 - b, w + b * 2, h + b * 2);
-    c.fillStyle = CREAM; c.fillRect(cx - w / 2, cy - h / 2, w, h);
-    let tx = cx - w / 2 + size * 0.75 * u;
-    if (badge) { this.plate(tx, cy - mark / 2, mark, mark, badge, true); tx += mark + size * 0.45 * u; }
-    this.word(text, tx, cy, size, INK);
+  /** Leaning capitals, for names and events. */
+  private fast(s: string, x: number, y: number, size: number, color = CREAM, align: CanvasTextAlign = 'left') {
+    const c = this.ctx;
+    c.save(); c.transform(1, 0, -0.2, 1, 0.2 * y, 0); this.word(s, x, y, size, color, align); c.restore();
+  }
+  /** A left-to-right gradient that starts at 0, made once per size. */
+  private paint(key: string, w: number, ...stops: string[]) {
+    let g = this.paints.get(key);
+    if (!g) { g = this.ctx.createLinearGradient(0, 0, w, 0); stops.forEach((s, i) => g!.addColorStop(i / (stops.length - 1), s)); this.paints.set(key, g); }
+    return g;
+  }
+  private slash(x: number, y: number, w: number, h: number) { const c = this.ctx, s = h * LEAN; c.beginPath(); c.moveTo(x + s, y); c.lineTo(x + w, y); c.lineTo(x + w - s, y + h); c.lineTo(x, y + h); c.closePath(); }
+  /** Strokes the current path with a crisp glow: wider see-through lines under the bright one. */
+  private neon(col: string, w: number, glow: number) {
+    const c = this.ctx, u = this.u;
+    c.lineJoin = 'miter'; c.strokeStyle = col;
+    if (glow > 0.02) { const a = c.globalAlpha; c.globalAlpha = a * 0.16 * glow; c.lineWidth = (w + 11) * u; c.stroke(); c.globalAlpha = a * 0.34 * glow; c.lineWidth = (w + 5) * u; c.stroke(); c.globalAlpha = a; }
+    c.lineWidth = w * u; c.stroke();
+  }
+  /** A word on a slanted plate with a coloured tail that fades out behind it. (x, y) is its middle. */
+  private event(text: string, x: number, y: number, size: number, col: string, k: number) {
+    if (k <= 0.03) return;
+    const { ctx: c, u } = this, w = this.wide(text, size) + size * 1.5 * u, h = size * 1.6 * u, tail = size * 3.4 * u;
+    c.save(); c.translate(x, y); c.scale(k, k);
+    c.save(); c.translate(-w / 2 - tail * 0.62, 0); c.fillStyle = this.paint('tail' + col + size, tail, col + '00', col);
+    for (const [a, b, q] of [[-0.5, 0.34, 0.25], [-0.1, 0.3, 0], [0.26, 0.24, 0.45]]) c.fillRect(tail * q, a * h, tail * (1 - q) - (a + b) * h * LEAN, b * h);
+    c.restore();
+    this.slash(-w / 2, -h / 2, w, h); c.fillStyle = INK; c.fill(); this.neon(col, Math.max(2, size * 0.09), 1);
+    this.fast(text, 0, 0, size, CREAM, 'center');
     c.restore();
   }
-  /** Outline of a tile: rounded square or hexagon, r = half its width. */
-  private outline(x: number, y: number, r: number, hex: boolean) {
-    const c = this.ctx; c.beginPath();
-    if (hex) for (let i = 0; i < 6; i++) { const a = (i * Math.PI) / 3; c.lineTo(x + Math.cos(a) * r * 1.13, y + Math.sin(a) * r * 1.13); }
-    else c.roundRect(x - r, y - r, r * 2, r * 2, r * 0.3);
-    c.closePath();
+  /** A small card with a pointer, for a hint of one or two lines under your plane. Stays between lo and hi. */
+  private bubble(text: string, x: number, y: number, size: number, k: number, lo: number, hi: number, strip: string) {
+    if (k <= 0.03) return;
+    const { ctx: c, u } = this, lines = text.split('|'), tip = 14 * u, b = 3 * u, w = Math.max(...lines.map((s) => this.wide(s, size))) + 40 * u, h = (lines.length * size * 1.25 + 15) * u;
+    const cx = Math.max(lo + w / 2, Math.min(hi - w / 2, x)) - x, cy = tip + h / 2;
+    c.save(); c.translate(x, y); c.scale(k, k);
+    const px = Math.max(cx - w / 2 + 14 * u, Math.min(cx + w / 2 - 14 * u, 0));
+    this.poly(INK, px - 11 * u, tip + b, px + 11 * u, tip + b, px, 0);
+    c.fillStyle = INK; c.fillRect(cx - w / 2 - b, cy - h / 2 - b, w + b * 2, h + b * 2);
+    c.fillStyle = CREAM; c.fillRect(cx - w / 2, cy - h / 2, w, h); c.fillStyle = strip; c.fillRect(cx - w / 2, cy - h / 2, 8 * u, h);
+    lines.forEach((s, i) => this.word(s, cx - w / 2 + 22 * u, cy + (i - (lines.length - 1) / 2) * size * 1.25 * u, size, INK));
+    c.restore();
   }
   private icon(name: Icon, x: number, y: number, r: number, color: string) {
     const c = this.ctx;
     c.save(); c.translate(x, y); c.scale(r, r); c.fillStyle = c.strokeStyle = color; c.lineJoin = 'miter'; c.lineCap = 'butt'; ICONS[name](c); c.restore();
   }
-  /** An ink tile that fills from the bottom; the icon flips colour at the edge of the fill. */
-  private tile(name: Icon, key: string, x: number, y: number, r: number, v: number, fill: string, age: number, hex = false, base = INK, on = INK, off = CREAM) {
-    const c = this.ctx, u = this.u, pop = 1 + 0.14 * Math.max(0, 1 - age / 0.22), R = r * pop, top = y + R - 2 * R * unit(v);
-    this.outline(x, y, R + 3 * u, hex); c.fillStyle = INK; c.fill();
-    c.save(); this.outline(x, y, R, hex); c.clip();
-    c.fillStyle = base; c.fillRect(x - R * 1.2, y - R, R * 2.4, R * 2);
-    this.icon(name, x, y, R * 0.64, off);
-    if (v > 0.005) { c.beginPath(); c.rect(x - R * 1.2, top, R * 2.4, R * 2); c.clip(); c.fillStyle = fill; c.fillRect(x - R * 1.2, top, R * 2.4, R * 2); this.icon(name, x, y, R * 0.64, on); }
+  /** A skill: slanted key badge, then a power bar. Full always means ready. */
+  private power(name: string, key: string, x: number, y: number, w: number, h: number, v: number, mood: Mood, col: string, cuts: number, age: number, beat: number) {
+    const { ctx: c, u } = this, badge = 60 * u, bx = x + badge, bw = w - badge, s = h * LEAN, pop = Math.max(0, 1 - age / 0.3), lit = mood === 'full' || mood === 'use';
+    const tone = mood === 'off' ? BAD : col;
+    this.slash(x - 3 * u, y - 3 * u, w + 6 * u, h + 6 * u); c.fillStyle = INK; c.fill();
+    this.slash(x, y, badge - 1 * u, h); c.fillStyle = mood === 'use' ? col : mood === 'off' ? BAD : mood === 'full' ? CREAM : DIM; c.fill();
+    this.word(key, x + badge / 2 + 0.5 * u, y + h / 2, 12.5, INK, 'center');
+    c.save(); c.translate(bx - s + 5 * u, y); this.slash(0, 0, bw + s - 5 * u, h);
+    c.fillStyle = mood === 'off' ? '#45181a' : NONE; c.fill();
+    c.save(); c.clip();
+    const W = bw + s - 5 * u, X = s + (W - s) * unit(v);
+    this.fast(name, s + 9 * u, h / 2, 13, mood === 'off' ? '#ff9a90' : CREAM);
+    c.beginPath(); c.moveTo(0, 0); c.lineTo(X, 0); c.lineTo(X - s, h); c.lineTo(0, h); c.closePath(); c.clip();
+    c.fillStyle = mood === 'use' ? CREAM : this.paint('p' + tone + (lit ? 1 : 0), W, tone, mood === 'off' ? '#a3241f' : tone); c.globalAlpha = lit || mood === 'off' ? 1 : 0.62; c.fillRect(0, 0, W, h); c.globalAlpha = 1;
+    c.fillStyle = 'rgba(255,255,255,.28)'; c.fillRect(0, 0, W, h * 0.3);
+    if (pop > 0) { c.globalAlpha = pop; c.fillStyle = '#ffffff'; c.fillRect(0, 0, W, h); c.globalAlpha = 1; }
+    this.fast(name, s + 9 * u, h / 2, 13, INK);
     c.restore();
-    const w = Math.max(r * 1.1, this.wide(key, 12) + 14 * u);
-    c.fillStyle = INK; c.fillRect(x - w / 2, y + r + 6 * u, w, 18 * u);
-    this.word(key, x + 0.5 * u, y + r + 15 * u, 12, CREAM, 'center');
+    c.lineWidth = 3 * u; c.strokeStyle = INK;
+    for (let i = 1; i < cuts; i++) { const q = s + ((W - s) * i) / cuts; c.beginPath(); c.moveTo(q, 0); c.lineTo(q - s, h); c.stroke(); }
+    this.slash(0, 0, W, h);
+    if (lit) this.neon(mood === 'use' ? CREAM : col, 2, mood === 'use' ? 1.4 : 0.8 + pop); else if (mood === 'off') this.neon(BAD, 2, beat); 
+    c.restore();
+  }
+  /** A frame with one thick side, cuts, dashes and small marks. The inside stays open. */
+  private frame(x: number, y: number, w: number, h: number, main: string, accent: string) {
+    const { ctx: c, u } = this, t = 4 * u, thick = 11 * u, r = 15 * u;
+    const ring = () => { c.beginPath(); c.roundRect(x - thick, y - t, w + thick + t, h + t * 2, r); c.roundRect(x, y, w, h, r * 0.6); };
+    ring(); c.fillStyle = main; c.fill('evenodd');
+    c.save(); ring(); c.clip('evenodd');
+    c.fillStyle = accent; c.fillRect(x - thick, y + h * 0.62, w * 0.5 + thick, h); // lower left part
+    c.fillStyle = INK;
+    c.fillRect(x - thick, y + h * 0.6, thick, 5 * u); c.fillRect(x + w * 0.5, y + h, 6 * u, t * 2); c.fillRect(x + w * 0.62, y - t * 2, 6 * u, t * 2 + u);
+    for (let i = 0; i < 5; i++) c.fillRect(x + w - t, y + h * 0.3 + i * 11 * u, t * 3, 5 * u);
+    for (const [q, l] of [[0.16, 4], [0.22, 8], [0.72, 8], [0.8, 4]]) c.fillRect(x - thick + 3.5 * u, y + h * q, 4 * u, l * u);
+    c.restore();
   }
 
   // ---- one frame ----------------------------------------------------------------
@@ -166,7 +217,7 @@ export class HudHd extends Hud {
     const at = (x: number, y: number) => { const s = view.project(x, y); return { x: s.x * W, y: s.y * H, behind: s.behind }; };
     const seen = (s: { x: number; y: number; behind: boolean }) => !s.behind && s.x > 10 && s.x < W - 10 && s.y > 10 && s.y < H - 10;
     const size = (d: number) => (view.chase ? 186 / (186 + d * 0.86) : 0.74); // how big a plane looks
-    const low = me.alive && me.hp < LOW_HP, blink = Math.floor(sim.left * 5) % 2 === 0, m = at(me.x, me.y);
+    const low = me.alive && me.hp < LOW_HP, m = at(me.x, me.y);
     this.pain -= dt; this.mark -= dt;
 
     // Danger: solid coral corners, large on a hit, small while the plane burns.
@@ -213,13 +264,15 @@ export class HudHd extends Hud {
     const id = aim && me.alive ? aim.id : -1;
     if (id !== n.aim) { n.aim = id; n.aimAge = 0; } else n.aimAge += dt;
     if (aim && id >= 0) {
-      const s = at(aim.x, aim.y), hit = this.mark > 0, r = (Math.max(26, 66 * size(best)) + (1 - out(n.aimAge / 0.16)) * 30 + (hit ? 5 : 0)) * u, k = r * 0.42;
+      const s = at(aim.x, aim.y), hit = this.mark > 0, r = (Math.max(26, 66 * size(best)) + (1 - out(n.aimAge / 0.16)) * 30 + (hit ? 5 : 0)) * u;
       const lead = best / (tune.bulletSpeed + Math.hypot(me.vx, me.vy) * 0.5), goal = { x: aim.x + aim.vx * lead, y: aim.y + aim.vy * lead }, q = at(goal.x, goal.y), sure = Math.abs(wrap(angleTo(me, goal) - me.h)) < 0.07;
-      c.lineCap = 'butt'; c.lineJoin = 'miter';
-      for (const [w, col, g] of [[8, INK, 2], [4, hit ? CORAL : CREAM, 0]] as [number, string, number][]) {
+      c.lineCap = 'butt'; c.lineJoin = 'round';
+      const tone = hit ? BAD : sure ? GOLD : CREAM, bend = r * 0.34, gap = r * (sure ? 0.2 : 0.42);
+      for (const [w, col] of [[8, INK], [4, tone]] as [number, string][]) { // rounded corners, the lower side thick, marks where the cuts are
         c.strokeStyle = col; c.lineWidth = w * u; c.beginPath();
-        for (const a of [-1, 1]) for (const b of [-1, 1]) { c.moveTo(s.x + a * r, s.y + b * (r - k - g * u)); c.lineTo(s.x + a * r, s.y + b * r); c.lineTo(s.x + a * (r - k - g * u), s.y + b * r); }
+        for (const a of [-1, 1]) for (const b of [-1, 1]) { c.moveTo(s.x + a * r, s.y + b * gap); c.lineTo(s.x + a * r, s.y + b * (r - bend)); c.quadraticCurveTo(s.x + a * r, s.y + b * r, s.x + a * (r - bend), s.y + b * r); c.lineTo(s.x + a * gap, s.y + b * r); }
         c.stroke();
+        const e = w - 4; c.fillStyle = col; c.fillRect(s.x - r * 0.62 - e * u / 2, s.y + r + (3 - e / 2) * u, r * 0.34 + e * u, (4 + e) * u); c.fillRect(s.x + r * 0.28 - e * u / 2, s.y + r + (3 - e / 2) * u, r * 0.34 + e * u, (4 + e) * u);
       }
       const R = (sure ? 10 : 8) * u;
       for (const [w, col] of [[R + 3 * u, INK], [R, sure ? CORAL : CREAM], [R * 0.45, sure ? CREAM : CORAL]] as [number, string][]) { c.fillStyle = col; c.beginPath(); c.arc(q.x, q.y, w, 0, 7); c.fill(); }
@@ -239,18 +292,35 @@ export class HudHd extends Hud {
       c.globalAlpha = 1;
     }
 
-    this.status(me, dt, near, pad, H - pad, low, blink);
+    this.status(me, dt, near, pad, H - pad, sim.left);
     this.board(sim, me, dt, near, pad);
     if (this.land) this.map(sim, me, W - pad, H - pad - 40 * u);
 
-    // Clock, and what the next kill is worth.
+    // Clock: a cut trapezoid hanging from the top edge, with lines running out to the sides.
     const t = Math.ceil(sim.left), late = t <= 20;
+    n.late += ((late ? 1 : 0) - n.late) * near(6);
     if (t !== n.second) { n.second = t; n.tick = 0; } else n.tick += dt;
-    const beat = late ? 1 + 0.12 * Math.max(0, 1 - n.tick / 0.2) : 1, cw = 132 * u * beat, ch = 48 * u * beat, cy = pad + 24 * u;
-    this.plate(W / 2 - cw / 2, cy - ch / 2, cw, ch, late ? CORAL : INK, true);
-    [String(Math.floor(t / 60)), ':', ...String(t % 60).padStart(2, '0')].forEach((s, i) => this.word(s, W / 2 + [-31, -13.5, 6, 29][i] * u * beat, cy, 36 * beat, CREAM, 'center'));
+    const thump = late ? Math.max(0, 1 - n.tick / 0.45) : 0, tw = 96 * u, bw = 58 * u, th = 58 * u, mid = W / 2, edge = late ? BAD : CREAM;
+    c.beginPath(); c.moveTo(mid - tw - 5 * u, -9 * u); c.lineTo(mid + tw + 5 * u, -9 * u); c.lineTo(mid + bw + 4 * u, th + 4 * u); c.lineTo(mid - bw - 4 * u, th + 4 * u); c.closePath(); c.fillStyle = INK; c.fill();
+    if (n.late > 0.02) { c.globalAlpha = n.late * (0.35 + 0.5 * thump); c.fillStyle = '#a3241f'; c.fill(); c.globalAlpha = 1; }
+    for (const [w, col, a] of late ? [[9, BAD, 0.3], [2.5, BAD, 1]] as [number, string, number][] : [[7, INK, 1], [2.5, CREAM, 1]] as [number, string, number][]) {
+      c.globalAlpha = a; c.strokeStyle = col; c.lineWidth = w * u; c.lineJoin = 'miter'; c.beginPath();
+      for (const q of [-1, 1]) { c.moveTo(mid + q * (tw + 78 * u), 9 * u); c.lineTo(mid + q * (tw - 5 * u), 9 * u); c.lineTo(mid + q * bw, th); c.lineTo(mid + q * bw * 0.45, th); }
+      c.stroke();
+    }
+    c.globalAlpha = 1;
+    // The dashes along the lower edge run out with the match.
+    for (let i = 0; i < 5; i++) { const on = sim.left / MATCH_TIME > i / 5; c.fillStyle = on ? edge : NONE; c.fillRect(mid + (i - 2.5) * 10 * u + 1.5 * u, th - 2 * u, 7 * u, 4 * u); }
+    [String(Math.floor(t / 60)), ':', ...String(t % 60).padStart(2, '0')].forEach((s, i) => this.word(s, mid + [-31, -13.5, 6, 29][i] * u * (1 + thump * 0.08), 30 * u, 36 * (1 + thump * 0.08), CREAM, 'center'));
     if (me.run !== n.run) { n.run = me.run; n.runAge = 0; } else n.runAge += dt;
-    if (me.run > 0) { const s = spring(n.runAge / 0.24), w = 92 * u * s, h = 30 * u * s, y = cy + 44 * u; this.plate(W / 2 - w / 2, y - h / 2, w, h, CORAL, true); this.word('x' + worth(me.run).toFixed(2).replace('.', ','), W / 2, y, 21 * s, CREAM, 'center'); }
+    if (me.run > 0) { // kills in this life, and what the next one is worth
+      const k = spring(n.runAge / 0.24), y = th + 25 * u, w = 158 * u, h = 30 * u;
+      c.save(); c.translate(mid, y); c.scale(k, k);
+      this.slash(-w / 2, -h / 2, w, h); c.fillStyle = INK; c.fill(); this.neon(GOLD, 2, 0.5 + Math.max(0, 1 - n.runAge) * 1.2);
+      this.slash(-w / 2, -h / 2, 44 * u, h); c.fillStyle = GOLD; c.fill();
+      this.fast(String(me.run), -w / 2 + 22 * u, 0, 25, INK, 'center'); this.fast('U NIZU', -w / 2 + 50 * u, 0.5 * u, 12, CREAM); this.fast('x' + worth(me.run).toFixed(2).replace('.', ','), w / 2 - 12 * u, 0, 18, GOLD, 'right');
+      c.restore();
+    }
 
     // Who shot down whom.
     this.feed.forEach((f, i) => {
@@ -270,20 +340,26 @@ export class HudHd extends Hud {
     });
 
     // Numbers and short words that float up from a plane.
+    n.rear += dt;
     for (const p of this.pops) {
       p.left -= dt; p.rise += dt * 80;
       const s = at(p.x, p.y);
       if (p.left <= 0 || s.behind) continue;
       const age = 0.75 - p.left, k = spring(age / 0.14) * (p.left < 0.12 ? p.left / 0.12 : 1), y = s.y - 40 * u - p.rise * u;
-      if (/\p{L}/u.test(p.text)) { const w = (this.wide(p.text, 20) + 34 * u) * k, h = 32 * u * k; this.plate(s.x - w / 2 - 6 * u * k, y - h / 2 - 3 * u * k, w + 12 * u * k, h + 6 * u * k, INK, true); this.plate(s.x - w / 2, y - h / 2, w, h, p.color === '#ffc857' ? GOLD : CREAM, true); if (k > 0.05) this.word(p.text, s.x, y, 20 * k, INK, 'center'); }
-      else this.loose(p.text, s.x + 44 * u, y, p.text.endsWith('!') ? 34 : 26, p.text.startsWith('-') ? '#ff6a55' : p.text.endsWith('!') ? GOLD : CREAM, k);
+      if (/\p{L}/u.test(p.text)) this.event(p.text, s.x, y - 24 * u, 19, p.color === '#ffc857' ? GOLD : FINE, k);
+      else {
+        const tail = p.text.endsWith('!');
+        this.loose(p.text, s.x + 44 * u, y, tail ? 34 : 26, p.text.startsWith('-') ? '#ff6a55' : tail ? GOLD : CREAM, k);
+        if (tail && age <= dt && n.rear > 0.9) { n.rear = 0; n.rearAt = p; }
+        if (n.rearAt === p) this.event('U REP', s.x + 112 * u, y + 2 * u, 14, GOLD, k);
+      }
     }
     this.pops = this.pops.filter((p) => p.left > 0);
 
     // Hints point at your plane; announcements hang under the clock.
-    const hint = !me.alive ? '' : me.x < 0 || me.y < 0 || me.x > WORLD || me.y > WORLD ? 'VETAR TE VRAĆA' : me.hot ? 'PREGREJANO, PUSTI OKIDAČ' : me.tired && me.input.drift ? 'DRIFT JE PRAZAN, PUSTI SHIFT' : '';
+    const hint = !me.alive ? '' : me.x < 0 || me.y < 0 || me.x > WORLD || me.y > WORLD ? 'VETAR TE VRAĆA' : me.hot ? 'PREGREJANO,|PUSTI OKIDAČ' : me.tired && me.input.drift ? 'DRIFT JE PRAZAN,|PUSTI SHIFT' : '';
     if (hint !== n.hint) { n.hint = hint; n.hintAge = 0; } else n.hintAge += dt;
-    if (hint) this.bubble(hint, m.x, Math.min(H - 80 * u, m.y + 118 * u), 19, true, spring(n.hintAge / 0.2), me.hot ? CORAL : undefined);
+    if (hint) this.bubble(hint, m.x, Math.min(H - 96 * u, m.y + 118 * u), 18, spring(n.hintAge / 0.2), m.y > H * 0.45 ? pad + (W / u < 1000 ? 384 : 440) * u : 8 * u, W - pad - 176 * u, me.hot ? CORAL : GOLD);
     n.dead = me.alive ? 0 : n.dead + dt;
     if (!me.alive) {
       const k = spring(n.dead / 0.22), y = H * 0.4, w = (this.wide('OBOREN!', 58) + 100 * u) * k, h = 84 * u * k;
@@ -292,38 +368,108 @@ export class HudHd extends Hud {
       this.plate(x, y + 50 * u, b, 36 * u, INK, true); this.word(back, x + 24 * u, y + 68 * u, 18); this.blocks(x + tw + 38 * u, y + 62 * u, 72 * u, 12 * u, 4, 1 - me.respawn / RESPAWN, CREAM, NONE);
     }
     if (this.big && (this.big.left -= dt) > 0) {
-      const age = 1.5 - this.big.left, col = this.big.color, s = Math.min(40, (W * 0.6) / u / this.big.text.length / 0.8);
-      this.bubble(this.big.text, W / 2, H * 0.17 + 62 * u, s, false, spring(age / 0.2) * (this.big.left < 0.12 ? this.big.left / 0.12 : 1), col === '#ffc857' ? CORAL : col);
+      const age = 1.5 - this.big.left, col = this.big.color === '#ffc857' ? GOLD : this.big.color, s = Math.min(42, (W * 0.5) / u / this.big.text.length / 0.8);
+      this.event(this.big.text, W / 2 + (1 - out(age / 0.2)) * -120 * u, Math.max(H * 0.2, 140 * u), s, col, spring(age / 0.22) * (this.big.left < 0.12 ? this.big.left / 0.12 : 1));
     }
   }
 
-  /** Bottom left: health, then one tile for every skill with its key. */
-  private status(me: Plane, dt: number, near: (r: number) => number, x: number, bottom: number, low: boolean, blink: boolean) {
-    const { u, now: n } = this, hp = me.alive ? me.hp / MAX_HP : 0, r = 29 * u, ty = bottom - 22 * u - r, y = ty - r - 56 * u, h = 42 * u;
-    n.hp += (hp - n.hp) * near(18); n.lost = Math.max(n.hp, n.lost - dt * 0.55);
-    const tight = this.canvas.width / u < 1000; // narrow window: the weapon goes on top, clear of the hints
-    if (low) { const w = this.wide('OŠTEĆEN AVION', 15) + 24 * u, q = y - (tight && me.weapon !== 'gun' ? 75 : 30) * u; this.plate(0, q, x + w, 27 * u, CREAM); this.word('OŠTEĆEN AVION', x, q + 13.5 * u, 15, CORAL); }
-    this.plate(0, y, x + 322 * u, h, low && blink ? INK : CORAL);
-    this.blocks(x, y + 10 * u, 236 * u, 22 * u, 10, n.hp, CREAM, low && blink ? NONE : DARK, n.lost);
-    this.word(String(Math.ceil(me.alive ? me.hp : 0)), x + 298 * u, y + h / 2, 27, CREAM, 'right');
+  /** Bottom left: the life bar, and under it a power bar for every skill. */
+  private status(me: Plane, dt: number, near: (r: number) => number, x: number, bottom: number, time: number) {
+    const { ctx: c, u, now: n } = this, hp = me.alive ? me.hp / MAX_HP : 0, rh = 25 * u, rowB = bottom - rh, rowA = rowB - rh - 9 * u, top = rowA - 82 * u;
+    // What just happened to the plane.
+    if (n.last < 0) { n.last = n.hp = n.lost = hp; }
+    const tight = this.canvas.width / u < 1000, w = (tight ? 262 : 318) * u, h = 36 * u, s = h * LEAN, spot = (v: number) => s + (w - s) * unit(v);
+    if (hp < n.last - 0.001) {
+      n.hit = 0; n.lostWait = 0.35;
+      for (let i = 0, k = Math.min(16, 6 + (n.last - hp) * 40); i < k; i++) this.bits.push({ x: spot(hp + (n.last - hp) * Math.random()) - s / 2, y: h * Math.random(), vx: (40 + Math.random() * 190) * u, vy: (-150 + Math.random() * 130) * u, r: (2 + Math.random() * 5) * u, left: 0.35 + Math.random() * 0.4, col: i % 3 ? '' : '#fff6d8' });
+      if (this.bits.length > 60) this.bits.splice(0, this.bits.length - 60);
+    } else if (hp > n.last + 0.001 && me.alive && n.last > 0) n.heal = 0;
+    n.last = hp; n.hit += dt; n.heal += dt;
+    n.hp = hp < n.hp ? hp : n.hp + (hp - n.hp) * near(7);
+    if ((n.lostWait -= dt) <= 0) n.lost = Math.max(n.hp, n.lost - dt * 0.7);
+    const bad = hp * MAX_HP < LOW_HP, warn = !bad && hp <= 0.6, healing = n.heal < 0.9, want = bad ? 2 : warn ? 1 : 0;
+    n.mix.forEach((v, i) => { n.mix[i] = v + ((i === want ? 1 : 0) - v) * near(7); });
+    const goal = healing ? HEAL : [FINE, WARN, BAD][want];
+    n.col.forEach((v, i) => { n.col[i] = v + (parseInt(goal.slice(1 + i * 2, 3 + i * 2), 16) - v) * near(9); });
+    const col = `rgb(${n.col.map(Math.round).join()})`, pulse = bad ? 0.5 + 0.5 * Math.sin(time * 9) : 0, flash = Math.max(0, 1 - n.hit / 0.26);
 
-    const boost = me.boostLeft > 0 ? me.boostLeft / tune.boostTime : 1 - me.boostWait / Math.max(0.01, tune.boostDelay), roll = 1 - me.rollWait / ROLL.wait;
-    n.boost += (boost - n.boost) * near(24); n.drift += (me.stamina - n.drift) * near(20); n.roll += (roll - n.roll) * near(24); n.heat += (me.heat - n.heat) * near(24);
-    [boost >= 1 && me.boostLeft <= 0, !me.tired, me.rollWait <= 0].forEach((ok, i) => { if (ok && !n.was[i]) n.ready[i] = 0; else n.ready[i] += dt; n.was[i] = ok ? 1 : 0; });
-    const step = 68 * u, cx = x + r;
-    this.tile('boost', 'SPACE', cx, ty, r, n.boost, me.boostLeft > 0 ? CORAL : boost >= 1 ? CREAM : DIM, n.ready[0], false, INK, me.boostLeft > 0 ? CREAM : INK);
-    this.tile('drift', 'SHIFT', cx + step, ty, r, n.drift, me.drifting ? CORAL : me.tired ? DIM : CREAM, n.ready[1], false, INK, me.drifting ? CREAM : INK);
-    this.tile('roll', 'Q', cx + step * 2, ty, r, me.roll > 0 ? 1 : n.roll, me.roll > 0 ? CORAL : me.rollWait <= 0 ? CREAM : DIM, n.ready[2], false, INK, me.roll > 0 ? CREAM : INK);
-    // Guns: a cream tile that fills with coral as they heat up.
-    if (me.weapon !== n.weapon) { n.weapon = me.weapon; n.weaponAge = 0; } else n.weaponAge += dt;
-    const gx = cx + step * 3 + 6 * u;
-    if (me.weapon !== 'gun') { // a found weapon: its name and how long it lasts
-      const px = tight ? 0 : gx + r * 0.8, tx = tight ? x : px + r * 0.7, py = tight ? y - 45 * u : ty - 21 * u;
-      this.plate(px, py, tx - px + 126 * u, 42 * u, INK);
-      this.word(WEAPONS[me.weapon], tx, py + 14 * u, 17);
-      this.blocks(tx, py + 28 * u, 96 * u, 8 * u, 9, me.weaponLeft / WEAPON_TIME, PICK_COLOR[me.weapon], NONE, 0, 2);
+    const x0 = x + 92 * u, shake = flash * Math.sin(n.hit * 90) * 4 * u, y = top + 8 * u;
+    c.save(); c.translate(shake, 0);
+    this.plate(-20 * u, top, x0 + w + 38 * u, 72 * u, INK);
+    if (n.mix[2] > 0.02) { c.globalAlpha = n.mix[2] * (0.35 + 0.4 * pulse); this.plate(-20 * u, top, x0 + w + 38 * u, 72 * u, '#8f1d1a'); c.globalAlpha = 1; }
+    // Number, then a thick slanted mark in the colour of the state.
+    this.fast(String(Math.ceil(me.alive ? me.hp : 0)), x + 72 * u, top + 31 * u, 42 * (1 + flash * 0.12), flash > 0.5 ? CREAM : col, 'right');
+    this.word('HP', x + 63 * u, top + 60 * u, 11.5, CREAM, 'right'); c.fillStyle = col; for (let i = 0; i < 3; i++) c.fillRect(x + 4 * u + i * 11 * u, top + 58 * u, (i < 2 ? 8 : 14) * u, 4 * u);
+    this.slash(x0 - 13 * u, y - 1 * u, 21 * u, h + 2 * u); c.fillStyle = col; c.fill();
+
+    // The bar itself, with the pilot's name cut into its lower edge.
+    c.translate(x0, y);
+    const tag = this.wide(me.name, 13.5) + 26 * u, nl = 40 * u, nh = 15 * u, ns = nh * LEAN;
+    const shape = () => { c.beginPath(); c.moveTo(s, 0); c.lineTo(w, 0); c.lineTo(w - s, h); c.lineTo(nl + tag, h); c.lineTo(nl + tag + ns, h - nh); c.lineTo(nl + ns, h - nh); c.lineTo(nl, h); c.lineTo(0, h); c.closePath(); };
+    const part = (a: number, b: number, fill: string | CanvasGradient) => { const p = a <= 0 ? 0 : spot(a), q = spot(b); c.fillStyle = fill; c.beginPath(); c.moveTo(p, 0); c.lineTo(q, 0); c.lineTo(q - s, h); c.lineTo(a <= 0 ? 0 : p - s, h); c.closePath(); c.fill(); };
+    c.save(); shape(); c.fillStyle = '#0d1114'; c.fill(); c.clip();
+    if (n.lost > n.hp + 0.002) part(n.hp, n.lost, flash > 0 ? '#fff1cf' : '#ff7a5c');
+    if (healing && hp > n.hp + 0.004) part(n.hp, hp, HEAL);
+    if (n.hp > 0.002) {
+      const fills = [this.paint('fine', w, '#1f8dff', '#1fc3e6', '#3ee29a', '#b4f24d'), this.paint('warn', w, '#ffd23f', '#ff9d1f', '#ff7a1a'), this.paint('bad', w * 0.4, '#ff2a2a', '#ff6a3d')], first = n.mix.indexOf(Math.max(...n.mix));
+      part(0, n.hp, fills[first]);
+      n.mix.forEach((v, i) => { if (i !== first && v > 0.02) { c.globalAlpha = v; part(0, n.hp, fills[i]); c.globalAlpha = 1; } });
+      c.save(); c.beginPath(); c.moveTo(0, 0); c.lineTo(spot(n.hp), 0); c.lineTo(spot(n.hp) - s, h); c.lineTo(0, h); c.closePath(); c.clip();
+      c.fillStyle = 'rgba(255,255,255,.26)'; c.fillRect(0, 0, w, h * 0.24); c.fillStyle = 'rgba(8,14,20,.2)'; c.fillRect(0, h * 0.6, w, h);
+      // Light steps drift along the bar; quicker while healing.
+      const go = (time * (healing ? 1.6 : 0.16)) % 1;
+      for (let i = 0; i < 4; i++) { const q = (((i / 4 + go) % 1) * 1.3 - 0.15) * w, z = (i % 2 ? 26 : 44) * u; c.fillStyle = `rgba(255,255,255,${healing ? 0.38 : 0.13})`; this.slash(q, i % 2 ? h * 0.3 : 0, z, h * (i % 2 ? 0.7 : 0.5)); c.fill(); }
+      c.restore();
     }
-    this.tile(me.weapon, 'E', gx, ty, r, n.heat, me.hot && blink ? INK : CORAL, n.weaponAge, true, CREAM, CREAM, INK);
+    c.strokeStyle = 'rgba(13,17,20,.55)'; c.lineWidth = 2 * u;
+    for (let i = 1; i < 10; i++) { const q = spot(i / 10), a = i === 3 ? 1 : 0.42; c.beginPath(); c.moveTo(q, 0); c.lineTo(q - s * a, h * a); c.stroke(); } // the long mark is where it gets critical
+    c.restore();
+    shape(); this.neon(col, 2.5, bad ? 0.7 + pulse : healing ? 1.6 : 0.8 + flash);
+    this.fast(me.name, nl + tag / 2 + ns * 0.5, h - nh / 2 + 1.5 * u, 13.5, CREAM, 'center');
+    // Thin line with the state of the plane, ending in dashes.
+    const say = !me.alive ? 'OBOREN' : healing ? 'POPRAVKA' : bad ? 'KRITIČNO' : warn ? 'OŠTEĆEN' : 'SPREMAN', ly = h + 15 * u, sw = this.wide(say, 12.5), sx = w - s - 74 * u - sw;
+    c.fillStyle = col; c.fillRect(16 * u, ly - u, sx - 26 * u, 2 * u); this.word(say, sx, ly, 12.5, bad || healing ? col : CREAM);
+    c.fillStyle = col; for (const [q, l] of [[10, 9], [23, 9], [36, 22]]) c.fillRect(sx + sw + q * u, ly - u, l * u, 2 * u);
+
+    // The hit: a slanted flash where the bar now ends, and squares flying off.
+    const hx = spot(hp) - s / 2;
+    if (flash > 0) for (const [len, wide, lean, col2] of [[46, 9, 1, '#ffffff'], [34, 6, 1.7, '#ffe08a'], [26, 5, 0.2, col]] as [number, number, number, string][]) {
+      const L = len * u * (0.6 + 0.4 * out(n.hit / 0.08)), k = lean * LEAN; c.globalAlpha = flash;
+      this.poly(col2, hx + L * k, h / 2 - L, hx + wide * u * flash, h / 2, hx - L * k, h / 2 + L, hx - wide * u * flash, h / 2);
+    }
+    for (const b of this.bits) {
+      b.left -= dt; b.x += b.vx * dt; b.y += b.vy * dt; b.vy += 420 * u * dt; b.vx *= 1 - Math.min(1, 1.6 * dt);
+      if (b.left <= 0) continue;
+      c.globalAlpha = Math.min(1, b.left * 5); c.fillStyle = b.col || col; c.fillRect(b.x - b.r, b.y - b.r, b.r * 2, b.r * 2);
+    }
+    if (this.bits.length) this.bits = this.bits.filter((b) => b.left > 0);
+    if (healing) for (let i = 0; i < 4; i++) { // small plus signs rise while it mends
+      const q = unit(n.heal / 0.9 * 1.4 - i * 0.12), a = 5 * u, px = spot(hp) - s / 2 - i * 26 * u, py = -6 * u - q * 22 * u; if (q <= 0 || q >= 1) continue;
+      c.globalAlpha = 1 - q; c.fillStyle = HEAL; c.fillRect(px - a, py - a * 0.36, a * 2, a * 0.72); c.fillRect(px - a * 0.36, py - a, a * 0.72, a * 2);
+    }
+    c.globalAlpha = 1; c.restore();
+
+    // Skills. Full = ready, so the guns show how cool they are.
+    const boost = me.boostLeft > 0 ? me.boostLeft / tune.boostTime : 1 - me.boostWait / Math.max(0.01, tune.boostDelay), roll = me.roll > 0 ? me.roll / ROLL.time : 1 - me.rollWait / ROLL.wait, gun = 1 - me.heat;
+    n.boost += (boost - n.boost) * near(24); n.drift += (me.stamina - n.drift) * near(20); n.roll += (roll - n.roll) * near(24); n.gun += (gun - n.gun) * near(24);
+    const mood = (use: boolean, off: boolean, full: boolean): Mood => (use ? 'use' : off ? 'off' : full ? 'full' : 'load');
+    const moods = [mood(me.boostLeft > 0, false, boost >= 1), mood(me.drifting, me.tired, me.stamina >= 0.99), mood(me.roll > 0, false, me.rollWait <= 0), mood(false, me.hot, me.heat < 0.02)];
+    moods.forEach((m, i) => { const ok = m === 'full' ? 1 : 0; if (ok && !n.was[i]) n.ready[i] = 0; else n.ready[i] += dt; n.was[i] = ok; });
+    const cw = (tight ? 178 : 203) * u, step = (rh + 9 * u) * LEAN, beat = 0.6 + 0.6 * Math.sin(time * 14), gx = x + cw + 6 * u;
+    this.power('BOOST', 'SPACE', x + step, rowA, cw, rh, n.boost, moods[0], '#36c5ff', 3, n.ready[0], beat);
+    this.power(me.tired ? 'PRAZAN' : 'DRIFT', 'SHIFT', x, rowB, cw, rh, n.drift, moods[1], GOLD, 2, n.ready[1], beat);
+    this.power('OKRET', 'Q', gx + step, rowA, cw, rh, n.roll, moods[2], '#b79bff', 1, n.ready[2], beat);
+    this.power(me.hot ? 'PREGREJAN' : 'TOP', 'E', gx, rowB, cw, rh, n.gun, moods[3], me.heat > 0.65 ? '#ff7a3d' : '#ffe9c0', 5, n.ready[3], beat);
+
+    // A found weapon: its own tag in its colour, with the seconds left.
+    if (me.weapon !== n.weapon) { n.weapon = me.weapon; n.weaponAge = 0; } else n.weaponAge += dt;
+    if (me.weapon === 'gun') return;
+    const k = out(n.weaponAge / 0.2), tint = PICK_COLOR[me.weapon], ending = me.weaponLeft < 2.5 && Math.sin(time * 16) > 0, ty = top - 44 * u, tw = 258 * u, tx = x - (1 - k) * 300 * u;
+    this.slash(tx - 3 * u, ty - 3 * u, tw + 6 * u, 40 * u); c.fillStyle = INK; c.fill();
+    this.slash(tx, ty, 54 * u, 34 * u); c.fillStyle = tint; c.fill(); this.icon(me.weapon, tx + 27 * u, ty + 17 * u, 12 * u, CREAM);
+    this.fast(WEAPONS[me.weapon], tx + 64 * u, ty + 11.5 * u, 16); this.fast(String(Math.ceil(me.weaponLeft)), tx + tw - 18 * u, ty + 17 * u, 24, ending ? BAD : CREAM, 'right');
+    this.blocks(tx + 60 * u, ty + 23 * u, 140 * u, 6 * u, 9, me.weaponLeft / WEAPON_TIME, ending ? BAD : tint, NONE, 0, 2);
+    this.slash(tx, ty, tw, 34 * u); this.neon(ending ? BAD : tint, 2, 0.8);
   }
 
   /** Top left: everybody in order. Rows slide when the order changes. */
@@ -340,6 +486,7 @@ export class HudHd extends Hud {
       if (Math.abs(p.score - row.score) < 1) row.score = p.score;
       const mine = p === me, y = x + row.y * u, mid = y + h / 2, ink = p.alive ? CREAM : mine ? '#f3b3a6' : DIM, big = 17 * (1 + 0.35 * Math.max(0, 1 - row.pop / 0.3));
       this.plate(0, y, x + (mine ? 226 : 208) * u, h, mine ? CORAL : INK);
+      if (!mine) this.plate(x + 202 * u, y, 6 * u + h * LEAN, h, i ? NONE : GOLD, true);
       this.word(String(all.indexOf(p) + 1), x + 6 * u, mid, 15, mine ? CREAM : DIM, 'center');
       c.fillStyle = mine ? CREAM : pilot(p.id); c.fillRect(x + 20 * u, y + 7 * u, 13 * u, 13 * u);
       this.word(p.name, x + 42 * u, mid, 17, ink);
@@ -349,9 +496,9 @@ export class HudHd extends Hud {
 
   /** Bottom right: the whole map, north up. */
   private map(sim: Sim, me: Plane, right: number, bottom: number) {
-    const { ctx: c, u } = this, s = 150 * u, x = right - s, y = bottom - s, cut = 22 * u, px = (v: number) => (Math.min(WORLD, Math.max(0, v)) / WORLD) * s;
-    this.poly(INK, x + cut - 2 * u, y - 5 * u, right + 5 * u, y - 5 * u, right + 5 * u, bottom - cut + 2 * u, right - cut + 2 * u, bottom + 5 * u, x - 5 * u, bottom + 5 * u, x - 5 * u, y + cut - 2 * u);
-    c.save(); c.beginPath(); c.moveTo(x + cut, y); c.lineTo(right, y); c.lineTo(right, bottom - cut); c.lineTo(right - cut, bottom); c.lineTo(x, bottom); c.lineTo(x, y + cut); c.closePath(); c.clip();
+    const { ctx: c, u } = this, s = 150 * u, x = right - s, y = bottom - s, px = (v: number) => (Math.min(WORLD, Math.max(0, v)) / WORLD) * s;
+    c.fillStyle = INK; c.beginPath(); c.roundRect(x - 14 * u, y - 7 * u, s + 21 * u, s + 14 * u, 18 * u); c.fill();
+    c.save(); c.beginPath(); c.roundRect(x, y, s, s, 9 * u); c.clip();
     c.drawImage(this.land!, x, y, s, s);
     for (const k of sim.pickups) { const q = x + px(k.x), w = y + px(k.y), r = 3.6 * u; this.poly(CREAM, q - r, w - r, q + r, w - r, q + r, w + r, q - r, w + r); c.fillStyle = PICK_COLOR[k.kind]; c.fillRect(q - r + u, w - r + u, 2 * (r - u), 2 * (r - u)); }
     const dot = (a: number, b: number, r: number, col: string) => { c.fillStyle = INK; c.beginPath(); c.arc(x + px(a), y + px(b), (r + 1.6) * u, 0, 7); c.fill(); c.fillStyle = col; c.beginPath(); c.arc(x + px(a), y + px(b), r * u, 0, 7); c.fill(); };
@@ -359,5 +506,6 @@ export class HudHd extends Hud {
     for (const p of sim.planes) if (p !== me && p.alive) dot(p.x, p.y, 3.8, pilot(p.id));
     if (me.alive) { c.save(); c.translate(x + px(me.x), y + px(me.y)); c.rotate(me.h); const r = 7 * u; this.poly(INK, 0, -r * 1.75, r * 1.35, r * 1.35, 0, r * 0.8, -r * 1.35, r * 1.35); this.poly(CREAM, 0, -r * 1.1, r * 0.82, r * 0.88, 0, r * 0.44, -r * 0.82, r * 0.88); c.restore(); }
     c.restore();
+    this.frame(x, y, s, s, CREAM, me.alive && me.hp < LOW_HP ? BAD : pilot(me.id));
   }
 }
