@@ -24,8 +24,9 @@ const ROWS: [keyof Tune, string, number, number, number][] = [
   ['bulletSpeed', 'Brzina metka', 300, 1200, 10],
   ['bulletLife', 'Domet metka', 0.15, 1.2, 0.01],
   ['assist', 'Pomoć pri nišanjenju', 0, 4, 0.05],
+  ['follow', 'Praćenje protivnika', 0, 1, 0.05],
 ];
-const KEY = 'craftlord-tune-5';
+const KEY = 'craftlord-tune-6';
 
 export function setupPanel() {
   const panel = document.getElementById('panel')!, rows = document.getElementById('rows')!, note = document.getElementById('note')!;

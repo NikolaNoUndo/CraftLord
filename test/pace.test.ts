@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { LEVELS, Pace, type Store } from '../src/render/hd/pace';
+import { LEVELS, Pace, type Store } from '../src/render/pace';
 
 const memory = (): Store => { const m = new Map<string, string>(); return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => void m.set(k, v) }; };
 /** Runs a pretend computer: `cost` gives the frame time for a level. Returns every level change. */
@@ -40,10 +40,14 @@ test('the level is remembered, and broken storage is harmless', () => {
   const s = memory(), p = new Pace(s);
   run(p, 60, gpu(0.05));
   expect(new Pace(s).level).toBe(p.level);
-  s.setItem('craftlord-hd-quality', '{oops'); expect(new Pace(s).level).toBe(0);
+  s.setItem('craftlord-quality-2', '{oops'); expect(new Pace(s).level).toBe(0);
 });
 test('an extremely slow computer lands on the cheapest level', () => {
   const p = new Pace(memory());
   run(p, 60, (s) => 0.9 * s * s + 0.1);
   expect(p.level).toBe(LEVELS.length - 1);
+});
+test('the choice of the player beats the measuring', () => {
+  const p = new Pace(memory()); p.fixed = 1;
+  expect(run(p, 60, gpu(0.09))).toEqual([1]);
 });

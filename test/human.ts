@@ -3,7 +3,8 @@
 import { Bot } from '../src/sim/bot';
 import { PERFECT, tune } from '../src/sim/config';
 import { type Plane, Sim, angleTo, wrap } from '../src/sim/sim';
-import { CREW } from './pilots';
+
+export const CREW = [0.85, 0.65, 0.75, 0.45, 0.65, 0.5, 0.35]; // the same bots as in the game
 
 export type Hand = 'pro' | 'mid' | 'low';
 // late eyes (s), time between decisions (s), aiming error (rad), brakes and times drifts 0..1

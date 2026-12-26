@@ -1,27 +1,30 @@
-// Lays out the map with tiles from src/art/tileset.png, plus the standing props.
-import tilesetUrl from '../art/tileset.png';
+// Lays out the world: river, roads, fields, woods, villages, and where things stand.
 import { TILE, WORLD as W } from '../sim/config';
 import { makeRng } from '../sim/rng';
-import { noise } from './px';
+import { noise } from './noise';
 
 export interface Prop { kind: string; x: number; y: number }
 type Spot = { x: number; y: number };
 /** What covers the ground, one value per 4x4 pixels. */
 export const LAND = { grass: 0, forest: 1, crop: 2, path: 3, water: 4 } as const;
 export interface GameMap {
-  canvas: HTMLCanvasElement;
   props: Prop[];
   mill: Spot; bridge: Spot;
   land: Uint8Array; crop: Uint8Array;
-  height: (x: number, y: number) => number; // hills, used by the 3D view only
+  height: (x: number, y: number) => number; // hills
 }
 
-export async function loadTileset(): Promise<HTMLImageElement> {
-  const img = new Image();
-  img.src = tilesetUrl;
-  await img.decode();
-  return img;
-}
+// Ground comes in tiles with ragged edges. Which corners of a tile are covered picks one
+// of 16 shapes (1 top left, 2 top right, 4 bottom left, 8 bottom right, added up); each
+// shape is 8 x 8 spots, one byte per row, written in hex.
+const EDGES: Record<'forest' | 'path' | 'crop0' | 'crop1' | 'crop2' | 'water', string> = {
+  forest: '00000000000000000f07030200000000f0f0f0e080000000fffffff7b0000000000000000101070f0f1f1f171f1f0f0ff0f0f2f2b137070fffffffffff3f1f0f00000040e0f0f0f00f1f3777f1f0f0f0f0f0f0f0f0f0f0f0fffffffffdf8f8f000000072ffffffff0f1f7f7ffffffffff8fcfefeffffffffffffffffffffffff',
+  path: '00000000000000000701010000000000e0c0800000000000ffffff000000000000000000000103070707070707070707e0e0c00000030707ffffff7f3f0f0f07000000000080c0e00707010040c0c0e0e0f0e0e0e0e0e0e0fffffffefcf8f0e0000000006effffff0f0f1f3fffffffffe0f8f8fcffffffffffffffffffffffff',
+  crop0: '00000000000000000703010000000000e0e0c00000000000ffffffe0000000000000000000030707070707070f0f0f07f0e0e04001070707ffffffff3f1f0f0f0000000080c0e0f007070700c0e0f0f0f0f0f0f0f0f0f0f0fffffffffcf8f8f000000000ffffffff0f0f1f7ffffffffff0f8f8feffffffffffffffffffffffff',
+  crop1: '00000000000000000703010000000000e0e0c00000000000ffffffe0000000000000000000030707070707070f0f0f07f0e0e04001070707ffffffff3f1f0f0f0000000080c0e0f007070700c0e0f0f0f0f0f0f0f0f0f0f0fffffffffcf8f8f000000000ffffffff0f0f1f7ffffffffff0f8f8feffffffffffffffffffffffff',
+  crop2: '00000000000000000703010000000000e0e0c00000000000ffffffe0000000000000000000030707070707070f0f0f07f0e0e04001070707ffffffff3f1f0f0f0000000080c0e0f007070700c0e0f0f0f0f0f0f0f0f0f0f0fffffffffcf8f8f000000000ffffffff0f0f1f7ffffffffff0f8f8feffffffffffffffffffffffff',
+  water: '00000000000000003f3f1f1f1f070100fcf8fcf8f0e08000ffffffffffff81000001070f1f3f3f3f3f3f3f3f3f3f3f3ffeffffffffffff3fffffffffffffff3f0080e0f8fcfcfcfc3ffffffffffffffefcfcfcfefefefcfcfffffffffffffffe00f1ffffffffffff3ffffffffffffffffeffffffffffffffffffffffffffffff',
+};
 
 // The plan of the world, measured in tiles.
 const N = W / TILE, C = N + 1; // C corners per side
@@ -37,15 +40,12 @@ const PLOTS = [
   { x0: 23, y0: 16, x1: 34, y1: 27 }, { x0: 64, y0: 58, x1: 74, y1: 69 }, { x0: 20, y0: 80, x1: 34, y1: 88 },
 ];
 
-export function buildMap(tiles: HTMLImageElement): GameMap {
-  const canvas = document.createElement('canvas');
-  canvas.width = canvas.height = W;
-  const ctx = canvas.getContext('2d')!;
+export function buildMap(): GameMap {
   const r = makeRng(99), wood = noise(4), big = noise(1), mid = noise(2);
 
   // Every kind of ground is a set of corners; a tile looks at its four corners.
   const layer = () => new Uint8Array(C * C), at = (i: number, j: number) => j * C + i;
-  const meadow = layer(), forest = layer(), path = layer(), crops = [layer(), layer(), layer()], water = layer(), plot = layer();
+  const forest = layer(), path = layer(), crops = [layer(), layer(), layer()], water = layer(), plot = layer();
   /** A winding walk between two corners, one step at a time. */
   const walk = (list: [number, number][], mark: (i: number, j: number) => void) => {
     for (let k = 1; k < list.length; k++) {
@@ -81,42 +81,29 @@ export function buildMap(tiles: HTMLImageElement): GameMap {
   for (let j = 0; j < C; j++) for (let i = 0; i < C; i++) {
     const q = at(i, j), busy = path[q] || water[q] || farm(i, j) || near(i, j, CASTLE, 3.4) || VILLAGES.some((v) => near(i, j, v, 3.6));
     if (!busy && wood(i / 6.5, j / 6.5) * 0.72 + wood(i / 2.2 + 50, j / 2.2) * 0.28 > 0.51) forest[q] = 1;
-    else if (big(i / 4 + 7, j / 4) > 0.6) meadow[q] = 1;
   }
 
-  // Paint the tiles, and remember what each spot is made of.
-  const probe = document.createElement('canvas');
-  probe.width = tiles.width; probe.height = tiles.height;
-  const px = probe.getContext('2d', { willReadFrequently: true })!;
-  px.drawImage(tiles, 0, 0);
-  const ink = px.getImageData(0, 0, tiles.width, tiles.height).data;
+  // Remember what each spot is made of.
   const land = new Uint8Array((W / 4) ** 2), crop = new Uint8Array((W / 4) ** 2);
-  const lay = (row: number, set: Uint8Array, what: number) => {
+  const lay = (kind: keyof typeof EDGES, set: Uint8Array, what: number) => {
+    const shape = EDGES[kind];
     for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
       const m = set[at(i, j)] | (set[at(i + 1, j)] << 1) | (set[at(i, j + 1)] << 2) | (set[at(i + 1, j + 1)] << 3);
-      if (!m) continue;
-      ctx.drawImage(tiles, m * TILE, row * TILE, TILE, TILE, i * TILE, j * TILE, TILE, TILE);
-      for (let b = 0; b < 8; b++) for (let a = 0; a < 8; a++) {
-        if (ink[((row * TILE + b * 4 + 2) * tiles.width + m * TILE + a * 4 + 2) * 4 + 3] === 0) continue;
+      if (m) for (let b = 0; b < 8; b++) for (let a = 0, row = parseInt(shape.substr((m * 8 + b) * 2, 2), 16); a < 8; a++) {
+        if (!(row & (1 << a))) continue;
         const q = (j * 8 + b) * (W >> 2) + i * 8 + a;
         land[q] = what;
         if (what === LAND.crop) crop[q] = Math.max(plot[at(i, j)], plot[at(i + 1, j)], plot[at(i, j + 1)], plot[at(i + 1, j + 1)]);
       }
     }
   };
-  const PLAIN = [0, 1, 2, 3, 4, 6, 7, 8, 10, 12, 15], RARE = [5, 9, 13, 11, 14];
-  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
-    const k = r() < 0.12 ? RARE[Math.floor(r() * 5)] : PLAIN[Math.floor(r() * PLAIN.length)];
-    ctx.drawImage(tiles, k * TILE, 0, TILE, TILE, i * TILE, j * TILE, TILE, TILE);
-  }
-  lay(1, meadow, LAND.grass);
-  lay(2, forest, LAND.forest);
-  crops.forEach((c, k) => lay(4 + k, c, LAND.crop));
-  lay(3, path, LAND.path);
-  lay(7, water, LAND.water);
+  for (let k = 0; k < N * N * 2; k++) r(); // the world is grown from this row of dice: skipping keeps it as it always was
+  lay('forest', forest, LAND.forest);
+  crops.forEach((c, k) => lay(`crop${k as 0 | 1 | 2}`, c, LAND.crop));
+  lay('path', path, LAND.path);
+  lay('water', water, LAND.water);
   const spot = ([x, y]: [number, number]): Spot => ({ x: x * TILE, y: y * TILE });
   const bridge = spot(BRIDGE), castle = spot(CASTLE), mill = spot(MILL);
-  ctx.drawImage(tiles, 0, 8 * TILE, 3 * TILE, TILE, bridge.x - 1.5 * TILE, bridge.y - TILE / 2, 3 * TILE, TILE);
 
   // Props -----------------------------------------------------------------
   const props: Prop[] = [];
@@ -165,18 +152,5 @@ export function buildMap(tiles: HTMLImageElement): GameMap {
   }
   const height = (x: number, y: number) =>
     Math.min(1, Math.max(0, blend(flat, x, y) - 0.4) / 3) * (Math.max(0, big(x / 150 + 3, y / 150) - 0.25) * 36 + mid(x / 40, y / 40) * 5) - Math.max(0, blend(water, x, y) - 0.2) * 7;
-  return { canvas, props: clear, mill, bridge, land, crop, height };
-}
-
-/** The dark earth seen on the side of the map. */
-export function buildCliff(): HTMLCanvasElement {
-  const c = document.createElement('canvas');
-  c.width = 256; c.height = 48;
-  const ctx = c.getContext('2d')!, n = noise(8), r = makeRng(5);
-  for (let y = 0; y < 48; y++) for (let x = 0; x < 256; x++) {
-    const v = n(((x % 256) + (y >> 3) * 5) / 11, y / 6);
-    ctx.fillStyle = y < 2 + n(x / 3, 0) * 5 ? '#4d6344' : v > 0.66 ? '#4a3f3d' : v > 0.38 ? '#352c2c' : r() > 0.97 ? '#4a3f3d' : '#211b1d';
-    ctx.fillRect(x, y, 1, 1);
-  }
-  return c;
+  return { props: clear, mill, bridge, land, crop, height };
 }

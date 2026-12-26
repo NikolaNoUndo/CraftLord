@@ -1,11 +1,11 @@
-// Fire, smoke, sparks, tracers and debris for the HD view.
+// Fire, smoke, sparks, tracers and debris.
 // A particle is written to the graphics card once; from then on the shader works
 // out where it is and how it looks from its age alone. One draw call for
 // everything soft, one for solid debris.
 import * as THREE from 'three';
-import { LOW_HP, MAX_HP } from '../../sim/config';
-import type { Bullet, Plane } from '../../sim/sim';
-import type { Pose } from '../view';
+import { LOW_HP, MAX_HP } from '../sim/config';
+import type { Bullet, Plane } from '../sim/sim';
+import type { Pose } from './view';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { dress, lathe, lin, model, part, uniforms } from './kit';
 

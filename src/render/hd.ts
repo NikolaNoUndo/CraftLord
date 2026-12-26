@@ -1,4 +1,4 @@
-// The HD view: the low-poly idea, polished. Smooth models, painted land, live
+// The world on screen. Smooth models, painted land, live
 // water, soft shadows, glow, and full resolution.
 import * as THREE from 'three';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
@@ -6,10 +6,10 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
-import { PICKUPS, type PickupKind, type Plane, type Sim } from '../../sim/sim';
-import type { GameMap } from '../map';
-import { noise } from '../px';
-import { View } from '../view';
+import { PICKUPS, type PickupKind, type Plane, type Sim } from '../sim/sim';
+import type { GameMap } from './map';
+import { noise } from './noise';
+import { View } from './view';
 import { Clouds } from './clouds';
 import { Effects, Vapour, chimneySmoke } from './effects';
 import { grow } from './green';
@@ -29,7 +29,6 @@ const SUN_AXES = [new THREE.Vector3(0, 1, 0).cross(SUN).normalize(), new THREE.V
 const HULL = [[0.58, 0.05, 0.03], [0.9, 0.8, 0.62], [0.74, 0.43, 0.08]] as const;
 
 export class HdView extends View {
-  protected rows = 1300; // full resolution; very dense screens use half
   protected alt = 270;
   camera = new THREE.PerspectiveCamera(50, 1, 12, 5600);
   private sun = new THREE.DirectionalLight(lin('#ffe3b4'), 5.1);
@@ -90,19 +89,24 @@ export class HdView extends View {
     this.bloom.materialHighPassFilter.fragmentShader = this.bloom.materialHighPassFilter.fragmentShader.replace('mix( outputColor, texel, alpha )', 'mix( outputColor, min( texel, vec4( 5. ) ), alpha )');
     this.composer.addPass(this.bloom);
     this.grade = new ShaderPass(new THREE.ShaderMaterial({
-      uniforms: { tDiffuse: { value: null }, rush: { value: 0 }, aspect: { value: 1 }, px: { value: new THREE.Vector2() }, uTime: uniforms.uTime, uHaze: uniforms.uHaze, uSun: uniforms.uSun },
+      uniforms: { tDiffuse: { value: null }, rush: { value: 0 }, aspect: { value: 1 }, px: { value: new THREE.Vector4() }, uSoft: uniforms.uSoft, uTime: uniforms.uTime, uHaze: uniforms.uHaze, uSun: uniforms.uSun },
       vertexShader: `varying vec2 vUv; void main(){ vUv=uv; gl_Position=vec4(position.xy,0.,1.); }`,
       // Clean tones that keep their colour, cool shadows and warm light, soft corners, and streaks on boost.
-      fragmentShader: `${GLSL} uniform sampler2D tDiffuse; uniform float rush,aspect; uniform vec2 px; varying vec2 vUv;
-        // Without multisampling: find edges by brightness and smooth along them (px 0 = off).
-        float lum(vec3 c){ float l=dot(c,vec3(.3,.59,.11)); return l/(1.+l); }
-        vec3 calm(vec2 u){ vec3 c=texture2D(tDiffuse,u).rgb; if(px.x<=0.)return c;
-          float m=lum(c),a=lum(texture2D(tDiffuse,u-px).rgb),b=lum(texture2D(tDiffuse,u+vec2(px.x,-px.y)).rgb),d=lum(texture2D(tDiffuse,u+vec2(-px.x,px.y)).rgb),e=lum(texture2D(tDiffuse,u+px).rgb);
-          float lo=min(m,min(min(a,b),min(d,e))),hi=max(m,max(max(a,b),max(d,e))); if(hi-lo<max(.02,hi*.08))return c;
-          vec2 g=vec2(-((a+b)-(d+e)),(a+d)-(b+e)); g=clamp(g/(min(abs(g.x),abs(g.y))+max((a+b+d+e)*.03,.004)),-6.,6.)*px;
-          vec3 p=.5*(texture2D(tDiffuse,u-g/6.).rgb+texture2D(tDiffuse,u+g/6.).rgb), q=p*.5+.25*(texture2D(tDiffuse,u-g*.5).rgb+texture2D(tDiffuse,u+g*.5).rgb); float l=lum(q); return l<lo||l>hi?p:q; }
+      fragmentShader: `${GLSL} uniform sampler2D tDiffuse; uniform float rush,aspect; uniform vec4 px; varying vec2 vUv;
         vec3 tone(vec3 c){ float x=min(c.r,min(c.g,c.b)); c-=x<.08?x-6.25*x*x:.04; float p=max(c.r,max(c.g,c.b)); if(p<.7)return c;
           float q=1.-.09/(p-.4); return mix(vec3(q),c*q/p,1./(.15*(p-q)+1.)); }
+        // px: size of one pixel of the world's picture; z = it has jagged edges; w = how much to sharpen.
+        float lum(vec3 c){ float l=dot(c,vec3(.3,.59,.11)); return l/(1.+l); }
+        vec3 calm(vec2 u){
+          vec3 c=texture2D(tDiffuse,u).rgb,n=texture2D(tDiffuse,u-vec2(0.,px.y)).rgb,s=texture2D(tDiffuse,u+vec2(0.,px.y)).rgb,w=texture2D(tDiffuse,u-vec2(px.x,0.)).rgb,e=texture2D(tDiffuse,u+vec2(px.x,0.)).rgb;
+          float lc=lum(c),ln=lum(n),ls=lum(s),lw=lum(w),le=lum(e),lo=min(lc,min(min(ln,ls),min(lw,le))),hi=max(lc,max(max(ln,ls),max(lw,le))),gap=hi-lo;
+          if(px.z>.5&&gap>max(.03,hi*.14)){ // a jagged edge: blend along it
+            float a=lum(texture2D(tDiffuse,u-px.xy).rgb),b=lum(texture2D(tDiffuse,u+vec2(px.x,-px.y)).rgb),d=lum(texture2D(tDiffuse,u+vec2(-px.x,px.y)).rgb),f=lum(texture2D(tDiffuse,u+px.xy).rgb);
+            vec2 g=vec2(-((a+b)-(d+f)),(a+d)-(b+f)); g=clamp(g/(min(abs(g.x),abs(g.y))+max((a+b+d+f)*.03,.004)),-5.,5.)*px.xy;
+            c=.5*(texture2D(tDiffuse,u-g/6.).rgb+texture2D(tDiffuse,u+g/6.).rgb); lc=lum(c);
+          }
+          // Bring back the detail that a smaller picture loses, without bright rims.
+          float want=clamp(lc+(lc*4.-ln-ls-lw-le)*px.w,max(0.,lo-gap*.12),min(.98,hi+gap*.12)); return c*(want/(1.-want))/max(lc/(1.-lc),1e-4); }
         void main(){ vec2 d=vUv-vec2(.5,.45); float r=length(d); vec3 c=vec3(0.);
           if(rush>.01){ float j=h21(gl_FragCoord.xy); for(int i=0;i<8;i++) c+=texture2D(tDiffuse,vUv-d*rush*.06*smoothstep(.12,.7,r)*(float(i)+j)/8.).rgb; c/=8.;
             vec2 u=d*vec2(aspect,1.); float l=length(u); u/=l; c+=vec3(.8,.92,1.)*smoothstep(.72,.95,vn(u*(34.+l*1.5-uTime*5.)))*smoothstep(.42,.95,l)*rush*.22; } else c=calm(vUv);
@@ -117,28 +121,35 @@ export class HdView extends View {
 
   resize(w: number, h: number, dpr: number) {
     this.css = { w, h, dpr };
-    super.resize(w, h, dpr);
     this.pace.sized(w * h * dpr * dpr);
-    const q = LEVELS[this.pace.level], c = this.composer, sh = this.sun.shadow;
-    // Never more pixels than a 2560x1440 screen has: very dense screens hide the difference.
-    const k = q.scale * Math.min(1, Math.sqrt(3.7e6 / (this.width * this.height)));
-    this.width = Math.max(64, Math.round(this.width * k)); this.height = Math.max(64, Math.round(this.height * k));
+    const q = LEVELS[this.pace.level], c = this.composer, sh = this.sun.shadow, el = this.gl.domElement;
+    // The canvas always has the full size of the screen (but never more pixels than a
+    // 2560x1440 one). Slow computers draw the world smaller and the last pass sharpens it.
+    const k = dpr * Math.min(1, Math.sqrt(3.7e6 / Math.max(1, w * h * dpr * dpr))), W = Math.max(64, Math.round(w * k)), H = Math.max(64, Math.round(h * k));
+    this.width = Math.max(64, Math.round(W * q.scale)); this.height = Math.max(64, Math.round(H * q.scale));
     this.full ??= { samples: c.readBuffer.samples, shadow: sh.mapSize.x };
     const samples = Math.round(this.full.samples * q.msaa), size = this.full.shadow * q.shadow;
     for (const t of [c.renderTarget1, c.renderTarget2]) if (t.samples !== samples) { t.samples = samples; t.dispose(); }
     if (sh.mapSize.x !== size) { sh.mapSize.set(size, size); sh.map?.dispose(); sh.map = null; }
     c.passes[c.passes.length - 1].needsSwap = false; // it draws to the screen, so one big buffer is enough
-    this.gl.setSize(this.width, this.height, false);
+    this.gl.setSize(W, H, false);
+    el.style.width = w + 'px'; el.style.height = h + 'px';
     c.setSize(this.width, this.height);
     this.bloom.enabled = q.bloom > 0;
     if (q.bloom > 0 && q.bloom < 1) this.bloom.setSize(this.width * q.bloom, this.height * q.bloom);
-    this.clouds.resize(this.width, this.height, [420e3, 330e3, 250e3, 180e3, 130e3, 90e3][this.pace.level]);
+    this.clouds.resize(this.width, this.height, q.clouds);
     this.grade.uniforms.aspect.value = this.width / this.height;
-    this.grade.uniforms.px.value.set(1 / this.width, 1 / this.height).multiplyScalar(samples ? 0 : 1);
-    // Slow computers get the lighter plants closer to the camera.
-    this.scene.traverse((o) => { const l = (o as THREE.LOD).isLOD ? (o as THREE.LOD).levels[1] : undefined; if (l) l.distance = (l.object as THREE.Mesh).isMesh ? [720, 720, 600, 480, 400, 340][this.pace.level] : 1250; });
+    this.grade.uniforms.px.value.set(1 / this.width, 1 / this.height, samples ? 0 : 1, q.scale < 1 ? 0.24 : samples > 2 ? 0.05 : 0.13);
+    this.land.simple(this.gl, q.plain > 0);
+    this.scene.traverse((o) => { const l = (o as THREE.LOD).isLOD ? (o as THREE.LOD).levels[1] : undefined; if (l) l.distance = (l.object as THREE.Mesh).isMesh ? q.plants : q.plants * 1.7; });
     this.camera.aspect = this.width / this.height;
     this.camera.updateProjectionMatrix();
+  }
+  /** 'auto' measures the computer, 'sharp' always keeps every pixel of the screen, 'fast' saves all it can. */
+  quality(want: 'auto' | 'sharp' | 'fast') {
+    this.pace.fixed = want === 'sharp' ? 2 : want === 'fast' ? LEVELS.length - 1 : undefined;
+    this.pace.rest(1);
+    if (this.pace.fixed !== undefined) { this.pace.level = this.pace.fixed; if (this.css.w > 1) this.resize(this.css.w, this.css.h, this.css.dpr); }
   }
   project(x: number, y: number, z = this.alt) {
     const v = new THREE.Vector3(x, z, y).project(this.camera);
@@ -153,8 +164,8 @@ export class HdView extends View {
   }
   /** Call when this view comes on screen: start clean, without a swoop from where it was last used. */
   enter() {
-    (this as unknown as { placed: boolean }).placed = false;
-    this.parts = []; this.shake = this.wide = 0;
+    this.placed = false;
+    this.shake = this.wide = 0;
     for (const p of this.poses) if (p) p.trail = [[], []];
     this.pace.rest(3);
   }
@@ -168,6 +179,7 @@ export class HdView extends View {
     const zep = { ...sim.zep, alive: true }, pickups = PICKUPS.map((kind, i) => ({ id: -1 - i, kind, x: me.x + i * 30, y: me.y, life: 9 }));
     const all = Object.create(sim, { zep: { value: zep }, pickups: { value: pickups } }) as Sim;
     const keep = () => { sm.enabled = was.on; sm.type = was.type; };
+    this.land.paint(gl); this.land.simple(gl, LEVELS[this.pace.level].plain > 0);
     let broken = '';
     const report = gl.debug.onShaderError;
     gl.debug.onShaderError = (c, p, v, f) => { broken = [c.getProgramInfoLog(p), c.getShaderInfoLog(v), c.getShaderInfoLog(f)].join('\n').trim() || 'shader'; console.error('HD shader:', broken); };
@@ -296,8 +308,6 @@ export class HdView extends View {
   }
   private drawRibbon(m: THREE.Mesh, v: ReturnType<View['pose']>) { (m.userData.vapour as Vapour).draw(v, this.alt, uniforms.uTime.value); }
 
-  // The HD view makes its own particles, so those of the shared base stay off.
-  emit() { /* see effects.ts */ }
   /** Who is at this spot, with its speed and the colours of its paint. */
   private near(x: number, y: number, reach: number) {
     let best: Plane | undefined, d = reach;
@@ -316,7 +326,7 @@ export class HdView extends View {
 
   // ---- camera -------------------------------------------------------------------
   /** Smooth trembling that dies away by itself, instead of random jumps. */
-  protected jolt(dt: number) {
+  private jolt(dt: number) {
     this.shake = Math.max(0, this.shake - dt * (5 + this.shake * 3.4));
     const t = uniforms.uTime.value, k = (this.shake / 8) ** 1.4 * 5.5;
     return [k * (Math.sin(t * 37) * 0.55 + Math.sin(t * 61.7 + 1.3) * 0.3 + Math.sin(t * 23.3 + 4) * 0.35), k * (Math.sin(t * 41.9 + 2.1) * 0.55 + Math.sin(t * 67.3) * 0.3 + Math.sin(t * 19.7 + 0.7) * 0.35)];
@@ -352,12 +362,11 @@ export class HdView extends View {
 
   // ---- drawing ----------------------------------------------------------------
   draw(sim: Sim, me: Plane, alpha: number, dt: number, time: number) {
-    this.slide(0, 0);
     this.adapt(dt);
     uniforms.uTime.value = time;
     const ease = (r: number) => 1 - Math.exp(-r * dt);
     while (this.crafts.length < sim.planes.length) { const c = craft(this.crafts.length); this.scene.add(c.root); this.crafts.push({ ...c, trail: this.ribbon() }); }
-    this.follow(me, alpha, ease, 62, this.chase);
+    this.follow(me, sim.planes[me.lock], alpha, ease, 62, this.chase);
     this.aim(me, dt);
     const f = this.focus;
     this.grade.uniforms.rush.value = this.wide;

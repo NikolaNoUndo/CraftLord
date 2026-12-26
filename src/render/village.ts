@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { noise } from '../px';
+import { noise } from './noise';
 import { type Paint, type V3, dress, lathe, lin, model, part } from './kit';
 
 /** Surfaces the material can paint. */

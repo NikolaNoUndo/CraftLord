@@ -3,11 +3,10 @@
 <head>
 <meta charset="utf-8">
 <title>CraftLord</title>
-<meta name="claude:search" content="Playable prototype of CraftLord, an airplane dogfight game for the keyboard. Fly a biplane against seven bots: drift, boost, grab weapon crates, shoot down an airship, highest score after 3 minutes wins, with a leaderboard. Plain 2D pixel art seen from above, plus tilted, low poly and polished HD 3D views. A side panel changes the flight physics live. In Serbian.">
+<meta name="claude:search" content="Playable prototype of CraftLord, an airplane dogfight game for the keyboard. Fly a biplane against seven bots: drift, boost, grab weapon crates, shoot down an airship, highest score after 3 minutes wins, with a leaderboard. Full 3D with volumetric clouds. A side panel changes the flight physics live. In Serbian.">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 </head>
-<body>
-<script>try { if (localStorage.getItem('craftlord-mode-2') === 'hd') document.body.className = 'hd loading'; } catch { /* storage may be blocked */ }</script>
+<body class="loading">
 <div id="stage"><canvas id="world"></canvas><canvas id="hud"></canvas></div>
 <div id="title">
   <h1>CraftLord</h1>
@@ -24,11 +23,10 @@
     </table>
   </div>
   <div class="dock">
-    <div id="modes" role="group" aria-label="Izgled igre">
-      <button data-mode="flat" aria-pressed="true">Čist 2D</button>
-      <button data-mode="pixel" aria-pressed="false">Pixel</button>
-      <button data-mode="poly" aria-pressed="false">Low poly</button>
-      <button data-mode="hd" aria-pressed="false">3D HD</button>
+    <div id="quality" role="group" aria-label="Slika">
+      <button data-quality="auto" aria-pressed="true">Auto</button>
+      <button data-quality="sharp" aria-pressed="false">Oštro</button>
+      <button data-quality="fast" aria-pressed="false">Brzo</button>
     </div>
     <div class="start">
       <label for="name">Ime pilota <input id="name" maxlength="8" autocomplete="off" spellcheck="false" placeholder="TI"></label>
@@ -41,7 +39,6 @@
       <li><b>Q</b>okret, meci te promaše</li>
       <li><b>SPACE</b>boost</li>
       <li><b>E</b>ili klik, pucaj kratko da se ne pregreje</li>
-      <li><b>V</b>izgled</li>
       <li><b>P</b>pauza</li>
       <li><b>M</b>zvuk</li>
     </ul>

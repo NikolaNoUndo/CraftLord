@@ -1,16 +1,19 @@
-// Picks the picture quality of the HD view from how long frames really take.
+// Picks the picture quality from how long frames really take.
 // Pure logic with no graphics, so it can be tested on its own.
 
-/** Best first. msaa, shadow and bloom are shares of what the view starts with; bloom 0 = off. */
+/** Best first. The picture stays sharp as long as possible: extras go first, pixels last.
+ *  scale = share of the screen's pixels (per side); msaa, shadow and bloom are shares of
+ *  what the view starts with (0 = off); clouds = pixels for clouds; plants = distance at
+ *  which plants get simpler; plain = land shown as a painted picture. */
 export const LEVELS = [
-  { scale: 1, msaa: 1, shadow: 1, bloom: 1 },
-  { scale: 0.88, msaa: 1, shadow: 1, bloom: 0.5 },
-  { scale: 0.78, msaa: 0.5, shadow: 0.5, bloom: 0.5 },
-  { scale: 0.67, msaa: 0.5, shadow: 0.5, bloom: 0.5 },
-  { scale: 0.57, msaa: 0, shadow: 0.5, bloom: 0.5 },
-  { scale: 0.48, msaa: 0, shadow: 0.5, bloom: 0 },
+  { scale: 1, msaa: 1, shadow: 1, bloom: 1, clouds: 420e3, plants: 720, plain: 0 },
+  { scale: 1, msaa: 0.5, shadow: 0.5, bloom: 0.5, clouds: 280e3, plants: 560, plain: 1 },
+  { scale: 1, msaa: 0, shadow: 0.5, bloom: 0.5, clouds: 200e3, plants: 440, plain: 1 },
+  { scale: 0.88, msaa: 0, shadow: 0.5, bloom: 0.5, clouds: 150e3, plants: 360, plain: 1 },
+  { scale: 0.76, msaa: 0, shadow: 0.5, bloom: 0, clouds: 110e3, plants: 300, plain: 1 },
+  { scale: 0.64, msaa: 0, shadow: 0.5, bloom: 0, clouds: 80e3, plants: 240, plain: 1 },
 ];
-const LAST = LEVELS.length - 1, KEY = 'craftlord-hd-quality', WEEK = 7 * 864e5;
+const LAST = LEVELS.length - 1, KEY = 'craftlord-quality-2', WEEK = 7 * 864e5;
 const SLOW = 1 / 48, SMOOTH = 1 / 55, FRAMES = 48;
 
 export interface Store { getItem(k: string): string | null; setItem(k: string, v: string): void }
@@ -21,6 +24,8 @@ const browser: Store = {
 
 export class Pace {
   level = 0;
+  /** Chosen by the player: stay on this level. undefined = choose by speed. */
+  fixed?: number;
   private roof = 0; //        never climb above this level again
   private limit = SLOW; //    a frame longer than this is too slow
   private wait = 3; //        seconds before measuring starts
@@ -55,6 +60,7 @@ export class Pace {
 
   /** Give it the real time since the last frame. True: the level changed. */
   tick(dt: number): boolean {
+    if (this.fixed !== undefined) { const was = this.level; this.level = this.fixed; return was !== this.level; }
     // One very long frame is a hitch (shaders, another tab). Many in a row are a slow computer.
     if (dt > 0.25) { if (++this.stalls < 4) { this.rest(0.4); return false; } dt = 0.25; } else this.stalls = 0;
     if ((this.wait -= dt) > 0) return false;
@@ -75,7 +81,7 @@ export class Pace {
       this.good = 0; this.proving = false;
       this.start ??= { level: this.level, time };
       if (this.level < LAST) return this.move(Math.min(LAST, this.level + (time > 1 / 26 ? 2 : 1)), true);
-      if (this.start.level === LAST || time < this.start.time * 0.88) return false;
+      if (this.start.level === LAST || time > 0.15 || time < this.start.time * 0.88) return false;
       // Fewer pixels did not help, so the picture is not what holds it back (a
       // 30 Hz screen, power saving, a slow processor). Give the good one back.
       this.limit = Math.min(0.19, this.start.time * 1.3);

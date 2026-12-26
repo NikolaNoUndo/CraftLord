@@ -1,9 +1,10 @@
 // The country below: soft distance maps made from the tile map, the painted
 // ground, and the river.
 import * as THREE from 'three';
-import { WORLD } from '../../sim/config';
-import { type GameMap, LAND } from '../map';
-import { noise } from '../px';
+import { FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js';
+import { WORLD } from '../sim/config';
+import { type GameMap, LAND } from './map';
+import { noise } from './noise';
 import { GLSL, L, dress, uniforms } from './kit';
 
 const N = WORLD >> 2; // the land map has one value per 4 units
@@ -147,6 +148,10 @@ export interface Land {
   sandy: (x: number, y: number) => number;
   /** Soft darkness under something that stands on the ground. */
   shade: (x: number, y: number, r: number, k: number) => void;
+  /** Paints the ground once into a picture, after everything has been placed. */
+  paint: (gl: THREE.WebGLRenderer) => void;
+  /** Show that picture (cheap) or the living ground. */
+  simple: (gl: THREE.WebGLRenderer, on: boolean) => void;
 }
 
 export function makeLand(map: GameMap): Land {
@@ -200,22 +205,25 @@ export function makeLand(map: GameMap): Land {
   // The ground is cut into squares, so what is off screen costs nothing.
   const T = 45, E = T + 1, idx: number[] = [], ground: THREE.Mesh[] = [], up = new THREE.Vector3();
   for (let j = 0; j < T; j++) for (let i = 0; i < T; i++) { const a = j * E + i, d = a + E; idx.push(a, d, a + 1, a + 1, d, d + 1); }
-  const index = new THREE.Uint16BufferAttribute(idx, 1), mat = groundMaterial({ mask: { value: mask }, sown: plain(sown), gaps: plain(gaps), contact: { value: contact }, grain, relief }), tall = (i: number, j: number) => h[clamp(j, 0, M) * C + clamp(i, 0, M)];
+  const looks = { mask: { value: mask }, sown: plain(sown), gaps: plain(gaps), contact: { value: contact }, grain, relief };
+  const index = new THREE.Uint16BufferAttribute(idx, 1), mat = groundMaterial(looks), tall = (i: number, j: number) => h[clamp(j, 0, M) * C + clamp(i, 0, M)];
   for (let b = 0; b < M / T; b++) for (let a = 0; a < M / T; a++) {
     const pos = new Float32Array(E * E * 3), nor = new Float32Array(E * E * 3), g = new THREE.BufferGeometry();
     for (let v = 0; v < E; v++) for (let u = 0; u < E; u++) { const i = a * T + u, j = b * T + v, k = (v * E + u) * 3; pos.set([i * S, tall(i, j), j * S], k); up.set(tall(i - 1, j) - tall(i + 1, j), 2 * S, tall(i, j - 1) - tall(i, j + 1)).normalize().toArray(nor, k); }
     g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.BufferAttribute(nor, 3)); g.setIndex(index);
     const tile = new THREE.Mesh(g, mat); tile.receiveShadow = true; ground.push(tile);
   }
-  return { meshes: [...ground, water(river, { mask: { value: mask }, grain, relief })], river, grain, height, edge, sandy, shade };
+  let painted: THREE.Material | undefined;
+  const simple: Land['simple'] = (gl, on) => { if (on) painted ??= paintGround(gl, looks); for (const g of ground) g.material = on ? painted! : mat; };
+  const paint: Land['paint'] = (gl) => { painted ??= paintGround(gl, looks); };
+  return { simple, paint, meshes: [...ground, water(river, { mask: { value: mask }, grain, relief })], river, grain, height, edge, sandy, shade };
 }
 
 // ---- the ground ----------------------------------------------------------------
 const SIZE = WORLD.toFixed(1);
-const groundMaterial = (tex: Record<string, THREE.IUniform>) => dress(new THREE.MeshStandardMaterial({ roughness: 1, envMapIntensity: 0.25 }), {
-  key: 'land', uniforms: tex, head: `uniform sampler2D mask,sown,gaps,contact,grain,relief;
-    float band(float d,float w,float px){ return (1.-smoothstep(w,w+px,abs(d)))*min(1.,w*2./px); }`,
-  color: `
+const GROUND_HEAD = `uniform sampler2D mask,sown,gaps,contact,grain,relief;
+    float band(float d,float w,float px){ return (1.-smoothstep(w,w+px,abs(d)))*min(1.,w*2./px); }`;
+const GROUND = `
     vec2 w=wp.xz; vec2 fp=fwidth(w); float px=length(fp), far=smoothstep(300.,1000.,length(wv));
     vec4 n1=texture2D(grain,w/820.), n2=texture2D(grain,w/230.+.37), n3=texture2D(grain,w/61.+.11), n4=texture2D(grain,w.yx/17.);
     float fine=(n3.b-.5)*.55+(n4.b-.5)*.45, tuft=n3.a;
@@ -230,7 +238,7 @@ const groundMaterial = (tex: Record<string, THREE.IUniform>) => dress(new THREE.
     c=mix(c,${L('#375a36')},hollow*.55);
     c*=1.+(n3.g-.5)*.3-(1.-smoothstep(.1,.5,tuft))*.1*(1.-far)+fine*.62;
     // Gusts run over the grass as pale silky bands.
-    vec2 gw=mat2(.82,.57,-.57,.82)*w; float gust=texture2D(grain,vec2(gw.x/520.-uTime*.045,gw.y/1100.)).g*.65+texture2D(grain,vec2(gw.x/210.-uTime*.1,gw.y/520.+.4)).g*.35;
+    vec2 gw=mat2(.82,.57,-.57,.82)*w; float gust=0.; if(uPlain<.5) gust=texture2D(grain,vec2(gw.x/520.-uTime*.045,gw.y/1100.)).g*.65+texture2D(grain,vec2(gw.x/210.-uTime*.1,gw.y/520.+.4)).g*.35;
     float gale=smoothstep(.5,.74,gust), calm=smoothstep(-1.,-9.,m.r);
     c=mix(c,c*vec3(1.2,1.2,1.12)+vec3(.012,.018,.006),gale*calm*.75);
     // Flowers grow in drifts; from high up only their tint is left.
@@ -268,12 +276,40 @@ const groundMaterial = (tex: Record<string, THREE.IUniform>) => dress(new THREE.
     c=mix(c,mix(c,sand,.55),smoothstep(-beach-6.,-beach+1.,river+fine*5.)); c=mix(c,sand,smoothstep(-beach-1.,-beach+3.,river+fine*4.)); c=mix(c,${L('#8f7a50')},smoothstep(-2.6,-.2,river)*.75); c=mix(c,${L('#46604a')},smoothstep(1.,12.,river));
 
     c*=1.-.55*spot.r*(1.-smoothstep(-2.,2.,river));
-    diffuseColor.rgb=c;`,
+    diffuseColor.rgb=c;`;
+const groundMaterial = (tex: Record<string, THREE.IUniform>) => dress(new THREE.MeshLambertMaterial(), { // no gloss on grass, and this is most of the picture: keep it cheap
+  key: 'land', uniforms: tex, head: GROUND_HEAD,
+  color: GROUND,
   normal: `
     vec2 bump=(texture2D(relief,w/150.).rg-.5)*.55*(1.-crop)+(texture2D(relief,w/34.+.3).rg-.5)*(.95-.45*far)*(1.-.6*smoothstep(-1.,2.,rd));
     bump+=dir*cos(across/gapw*6.28318)*rowf*-.34*crop; bump*=1.-.8*smoothstep(-3.,1.,river);
     normal=normalize(normal-(viewMatrix*vec4(bump.x,0.,bump.y,0.)).xyz);`,
 });
+
+/** The same land painted once into a big picture. Slow computers show that picture
+ *  instead of working out every blade of grass sixty times a second. */
+function paintGround(gl: THREE.WebGLRenderer, tex: Record<string, THREE.IUniform>) {
+  const S = Math.min(4096, gl.capabilities.maxTextureSize), CUT = 4, was = { target: gl.getRenderTarget(), plain: uniforms.uPlain.value, clear: gl.autoClear };
+  const t = new THREE.WebGLRenderTarget(S, S, { depthBuffer: false, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, anisotropy: 8 });
+  const quad = new FullScreenQuad(new THREE.ShaderMaterial({
+    uniforms: { ...uniforms, ...tex }, depthTest: false, vertexShader: 'varying vec2 u; void main(){ u=uv; gl_Position=vec4(position.xy,0.,1.); }',
+    fragmentShader: `${GLSL} ${GROUND_HEAD} varying vec2 u; void main(){ vec3 wp=vec3(u.x*${SIZE},0.,u.y*${SIZE}), wv=vec3(0.,300.,0.); vec4 diffuseColor=vec4(1.); ${GROUND} gl_FragColor=vec4(sqrt(clamp(diffuseColor.rgb,0.,1.)),1.); }`,
+  }));
+  uniforms.uPlain.value = 1; gl.autoClear = false; t.scissorTest = true;
+  // Piece by piece, so that a slow graphics card is never busy for long.
+  for (let j = 0; j < CUT; j++) for (let i = 0; i < CUT; i++) {
+    t.scissor.set((i * S) / CUT, (j * S) / CUT, S / CUT, S / CUT);
+    t.texture.generateMipmaps = i + j === CUT * 2 - 2;
+    gl.setRenderTarget(t); quad.render(gl); gl.getContext().flush();
+  }
+  gl.setRenderTarget(was.target); gl.autoClear = was.clear; uniforms.uPlain.value = was.plain;
+  quad.material.dispose(); quad.dispose();
+  return dress(new THREE.MeshLambertMaterial(), {
+    key: 'land-plain', uniforms: { painted: { value: t.texture }, grain: tex.grain, relief: tex.relief }, head: 'uniform sampler2D painted,grain,relief;',
+    color: `vec2 w=wp.xz; vec3 c=texture2D(painted,w/${SIZE}).rgb; float near=1.-smoothstep(350.,900.,length(wv)); c*=c*(1.+(texture2D(grain,w.yx/17.).b-.5)*.34*near); diffuseColor.rgb=c;`,
+    normal: 'vec2 bump=(texture2D(relief,w/150.).rg-.5)*.5+(texture2D(relief,w/34.+.3).rg-.5)*.6*near; normal=normalize(normal-(viewMatrix*vec4(bump.x,0.,bump.y,0.)).xyz);',
+  });
+}
 
 // ---- the river --------------------------------------------------------------------
 /** A ribbon that follows the river, so ripples and foam travel round the bends. */

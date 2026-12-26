@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import { writeFileSync } from 'node:fs';
-import { CREW, Pilot, trial } from './pilots';
+import { CREW, chases } from './human';
 import { Bot } from '../src/sim/bot';
 import { MAX_HP, POINTS, WORLD, tune } from '../src/sim/config';
 import { Sim, wrap } from '../src/sim/sim';
@@ -160,13 +160,6 @@ test('bullets miss a rolling plane, and a roll must recharge', () => {
   s.bullets = []; for (let i = 0; i < 40; i++) s.step(); b.input.roll = true; s.step(); expect(b.roll).toBe(0);
 });
 
-test('skill decides: a pro ends on top, a beginner near the bottom', () => {
-  const pro = trial((s, me) => new Pilot(s, me, 'pro')), mid = trial((s, me) => new Pilot(s, me, 'mid')), low = trial((s, me) => new Pilot(s, me, 'low'));
-  writeFileSync('/tmp/skill.txt', [pro, mid, low].map((r) => JSON.stringify(r)).join('\n'));
-  expect(pro.place).toBeLessThan(1.6); expect(mid.place).toBeGreaterThan(pro.place + 0.6);
-  expect(low.place).toBeGreaterThan(3); expect(pro.kills).toBeGreaterThan(mid.kills * 1.2); expect(mid.kills).toBeGreaterThan(low.kills);
-}, 60000);
-
 test('holding shift, turning and shooting does not win', () => {
   let place = 0, score = 0, best = 0;
   for (let seed = 1; seed <= 8; seed++) {
@@ -179,3 +172,21 @@ test('holding shift, turning and shooting does not win', () => {
   console.log('CHEAT place', place / 8, 'score', score / 8, 'best', best / 8);
   expect(place / 8).toBeGreaterThan(6);
 });
+
+test('a person can hold on to a turning plane, and a roll shakes them off', () => {
+  const { s, p } = solo(), e = s.add('E', false);
+  Object.assign(e, { x: p.x, y: p.y - 120, h: 0, vx: 0, vy: -tune.cruise, shield: 0 });
+  let worst = 0;
+  for (let i = 0; i < 240; i++) { e.input.turn = i % 160 < 80 ? 0.4 : -0.4; s.step(); if (i > 30) worst = Math.max(worst, Math.abs(wrap(Math.atan2(e.x - p.x, p.y - e.y) - p.h))); }
+  expect(p.lock).toBe(e.id); expect(worst).toBeLessThan(0.75);
+  s.events.length = 0; e.input.roll = true; s.step();
+  expect(p.lock).toBe(-1); expect(s.events.some((x) => x.type === 'shaken')).toBe(true);
+});
+
+test('with keys only: chases last but are no gift, and skill decides the place', () => {
+  const pro = chases('pro', 10), mid = chases('mid', 10), low = chases('low', 10), lazy = chases('lazy', 6);
+  writeFileSync('/tmp/chase.txt', [pro, mid, low, lazy].map((r) => JSON.stringify(r)).join('\n'));
+  expect(mid.long).toBeGreaterThan(2.6); expect(mid.down).toBeGreaterThan(0.22); expect(mid.down).toBeLessThan(0.6);
+  expect(mid.place).toBeGreaterThan(1.3); expect(mid.place).toBeLessThan(3.6); expect(mid.deaths).toBeLessThan(11);
+  expect(pro.place).toBeLessThan(1.7); expect(mid.place).toBeGreaterThan(pro.place + 0.5); expect(low.place).toBeGreaterThan(mid.place + 1); expect(lazy.place).toBeGreaterThan(7);
+}, 120000);

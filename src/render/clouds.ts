@@ -1,10 +1,10 @@
-// Clouds of the HD view: a real volume of vapour, not a surface. A map says how high
+// Clouds : a real volume of vapour, not a surface. A map says how high
 // the clouds stand at every spot, 3D noise carves the billows, and light is followed
 // through them. They lie between the land and the planes, so the picture of the clouds
 // is made small (they are soft anyway) and laid over the land before planes are drawn.
 import * as THREE from 'three';
 import { FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js';
-import { WORLD } from '../../sim/config';
+import { WORLD } from '../sim/config';
 import { GLSL, L, uniforms } from './kit';
 
 export const FLOOR = -70; //  height of the hazy blue below the clouds
@@ -52,7 +52,7 @@ function cloudMap(land: (x: number, y: number) => number, keep: { x: number; y: 
     }
     const floor = far < 60 ? Math.max(-4, land(edge(x), edge(z))) * smooth(60, 0, far) + FLOOR * smooth(0, 60, far) : FLOOR;
     const deep = smooth(140, 620, o), s = rough(x / 300 + 40, z / 300 + 11);
-    const near = 30 + 62 * s + 78 * heaps(x / 230 + 9, z / 230, 0.25), out = -48 + 150 * s + 150 * heaps(x / 420, z / 420 + 5, 0.3) + 270 * heaps(x / 760 + 2, z / 760, 0.45) * smooth(500, 1100, o);
+    const near = (30 + 62 * s + 78 * heaps(x / 230 + 9, z / 230, 0.25)) * mix(0.3, 1, smooth(-340, -60, far)), out = -48 + 150 * s + 150 * heaps(x / 420, z / 420 + 5, 0.3) + 270 * heaps(x / 760 + 2, z / 760, 0.45) * smooth(500, 1100, o);
     let top = Math.max(0, floor) + mix(-46, mix(near, out, deep), smooth(-130, 90, o)) + Math.min(0, o + 130) * 0.5, base = -300;
     top = Math.min(top, mix(NEAR_ROOF, ROOF, smooth(420, 900, far)));
     if (o < -190) {
@@ -60,7 +60,7 @@ function cloudMap(land: (x: number, y: number) => number, keep: { x: number; y: 
       let best = -1e9; const fit = smooth(-190, -330, o);
       for (const c of lone) {
         const dx = x - c.x, dz = z - c.z; if (Math.abs(dx) > 200 || Math.abs(dz) > 200) continue;
-        const u = (dx * Math.cos(c.turn) + dz * Math.sin(c.turn)) * 0.7, v = dz * Math.cos(c.turn) - dx * Math.sin(c.turn), q = fit - Math.hypot(u, v) / c.r - (rough(x / 44, z / 44) - 0.5) * 0.8, up = (q > 0 ? Math.sqrt(q) * 0.85 : q * 0.8) * c.r;
+        const u = (dx * Math.cos(c.turn) + dz * Math.sin(c.turn)) * 0.7, v = dz * Math.cos(c.turn) - dx * Math.sin(c.turn), q = fit - Math.hypot(u, v) / c.r - (rough(x / 44, z / 44) - 0.5) * 0.55, up = (q > 0 ? Math.sqrt(q) * 0.85 : q * 0.8) * c.r;
         if (up > best) { best = up; top = c.y + up; base = c.y - up * 0.45; }
       }
       if (best < -1e8) { top = -120; base = 100; }

@@ -1,8 +1,8 @@
 // Everything that grows, placed on the land: woods, bushes, reeds, stones, hay.
 import * as THREE from 'three';
-import { WORLD } from '../../sim/config';
-import type { GameMap } from '../map';
-import { noise } from '../px';
+import { WORLD } from '../sim/config';
+import type { GameMap } from './map';
+import { noise } from './noise';
 import { L, dress, lin } from './kit';
 import { type Land, RIPE } from './land';
 import { nature } from './models';

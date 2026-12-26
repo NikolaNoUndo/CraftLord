@@ -1,4 +1,4 @@
-// Shared pieces of the HD view: light, sky, haze, and helpers for smooth models.
+// Shared pieces : light, sky, haze, and helpers for smooth models.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
@@ -8,14 +8,33 @@ export const lin = (hex: string) => new THREE.Color(hex).convertSRGBToLinear();
 export const L = (hex: string) => { const c = lin(hex); return `vec3(${c.r.toFixed(4)},${c.g.toFixed(4)},${c.b.toFixed(4)})`; };
 
 export const SUN = new THREE.Vector3(-0.68, 0.62, 0.38).normalize();
-export const uniforms = { uTime: { value: 0 }, uSun: { value: SUN }, uHaze: { value: 1 / 2600 } };
+export const uniforms = { uTime: { value: 0 }, uSun: { value: SUN }, uHaze: { value: 1 / 2600 }, uPlain: { value: 0 }, uSoft: { value: softNoise() } };
+
+/** Soft noise in four layers as a picture that repeats every 16 cells: looking it up is
+ *  far cheaper than working it out again for every pixel of the land. */
+function softNoise() {
+  const S = 512, d = new Uint16Array(S * S), dice = new Float32Array(65536);
+  for (let i = 0, s = 77; i < dice.length; i++) { s = (Math.imul(s, 1664525) + 1013904223) | 0; dice[i] = (s >>> 8) / 16777216; }
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+    let sum = 0;
+    for (let o = 0, n = 16, a = 0.5; o < 4; o++, n *= 2, a /= 2) {
+      const u = (x / S) * n, v = (y / S) * n, i = Math.floor(u), j = Math.floor(v), f = (t: number) => t * t * t * (t * (t * 6 - 15) + 10), p = f(u - i), q = f(v - j);
+      const at = (h: number, k: number) => dice[((((k % n) * 131 + (h % n)) * 7) ^ (o * 9176)) & 65535];
+      sum += a * ((at(i, j) * (1 - p) + at(i + 1, j) * p) * (1 - q) + (at(i, j + 1) * (1 - p) + at(i + 1, j + 1) * p) * q);
+    }
+    d[y * S + x] = THREE.DataUtils.toHalfFloat(sum / 0.9375);
+  }
+  const t = new THREE.DataTexture(d, S, S, THREE.RedFormat, THREE.HalfFloatType);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.magFilter = t.minFilter = THREE.LinearFilter; t.needsUpdate = true;
+  return t;
+}
 
 export const GLSL = /* glsl */ `
-  uniform float uTime, uHaze; uniform vec3 uSun;
+  uniform float uTime, uHaze, uPlain; uniform vec3 uSun; uniform sampler2D uSoft;
   float h21(vec2 p){ p=fract(p*vec2(.1031,.1030)); p+=dot(p,p.yx+33.33); return fract((p.x+p.y)*p.x); }
   float vn(vec2 p){ vec2 i=floor(p),f=fract(p); f=f*f*f*(f*(f*6.-15.)+10.);
     return mix(mix(h21(i),h21(i+vec2(1,0)),f.x),mix(h21(i+vec2(0,1)),h21(i+vec2(1,1)),f.x),f.y); }
-  float fbm(vec2 p){ float a=.5,s=0.; for(int i=0;i<4;i++){ s+=a*vn(p); p=mat2(1.6,1.2,-1.2,1.6)*p+7.3; a*=.5; } return s/.9375; }
+  float fbm(vec2 p){ return texture2D(uSoft,p*.0625).r; }
   // Deep blue above, pale at the horizon, clear blue air below it, warm near the sun.
   vec3 sky(vec3 d){
     float s=max(dot(d,uSun),0.), h=clamp(d.y,0.,1.);

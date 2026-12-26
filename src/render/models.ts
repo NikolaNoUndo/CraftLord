@@ -1,12 +1,12 @@
-// Smooth models for the HD view. The cast is the same as in low poly: planes
+// Smooth models. The cast is the same as in low poly: planes
 // with their pilots, the airship, balloons with crates, the village.
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { ZEP } from '../../sim/config';
-import type { PickupKind } from '../../sim/sim';
-import { noise } from '../px';
-import { PICK_COLOR } from '../sprites';
+import { ZEP } from '../sim/config';
+import type { PickupKind } from '../sim/sim';
+import { noise } from './noise';
+import { PICK_COLOR } from './colors';
 import { type Paint, type V3, dress, lathe, lin, model, part, picture } from './kit';
 
 const rbox = (w: number, h: number, d: number, r = 0.4) => new RoundedBoxGeometry(w, h, d, 2, Math.min(r, w / 2.1, h / 2.1, d / 2.1));
