@@ -25,14 +25,17 @@ export async function loadTileset(): Promise<HTMLImageElement> {
 
 // The plan of the world, measured in tiles.
 const N = W / TILE, C = N + 1; // C corners per side
-const VILLAGES: [number, number][] = [[13, 25], [51, 30], [28, 50], [9, 9], [52, 51], [52, 9]];
-const CASTLE: [number, number] = [28, 10], BRIDGE: [number, number] = [40, 29], MILL: [number, number] = [13, 41];
-const RIVER: [number, number][] = [[37, 0], [42, 13], [40, 26], [40, 32], [36, 44], [41, 60]];
+const VILLAGES: [number, number][] = [[15, 30], [74, 40], [40, 76], [12, 10], [78, 76], [76, 12], [44, 34], [14, 72]];
+const CASTLE: [number, number] = [42, 14], BRIDGE: [number, number] = [60, 42], MILL: [number, number] = [19, 54];
+const RIVER: [number, number][] = [[56, 0], [60, 7], [56, 13], [63, 19], [61, 27], [56, 33], [60, 38], [60, 46], [55, 52], [58, 58], [51, 64], [54, 71], [60, 77], [55, 84], [58, 90]];
 const ROADS: [number, number][][] = [
-  [[0, 27], [13, 25], [28, 28], [36, 29], [44, 29], [51, 30], [60, 31]],
-  [[28, 13], [28, 28], [27, 40], [28, 50]], [[9, 9], [13, 25]], [[52, 9], [51, 30], [52, 51]], [[13, 25], [13, 38]],
+  [[0, 33], [15, 30], [30, 36], [44, 34], [55, 42], [65, 42], [74, 40], [90, 45]],
+  [[42, 17], [39, 25], [44, 34], [38, 45], [43, 56], [37, 66], [40, 76]], [[12, 10], [9, 20], [15, 30]], [[76, 12], [79, 22], [74, 31], [74, 40], [79, 50], [76, 62], [78, 76]], [[15, 30], [19, 51]], [[14, 72], [26, 75], [34, 72], [40, 76]],
 ];
-const PLOTS = [{ x0: 4, y0: 33, x1: 23, y1: 48 }, { x0: 45, y0: 15, x1: 49, y1: 25 }, { x0: 54, y0: 35, x1: 58, y1: 46 }, { x0: 17, y0: 15, x1: 24, y1: 22 }];
+const PLOTS = [
+  { x0: 5, y0: 44, x1: 34, y1: 64 }, { x0: 66, y0: 20, x1: 71, y1: 34 }, { x0: 82, y0: 50, x1: 87, y1: 68 },
+  { x0: 23, y0: 16, x1: 34, y1: 27 }, { x0: 64, y0: 58, x1: 74, y1: 69 }, { x0: 20, y0: 80, x1: 34, y1: 88 },
+];
 
 export function buildMap(tiles: HTMLImageElement): GameMap {
   const canvas = document.createElement('canvas');
@@ -140,10 +143,10 @@ export function buildMap(tiles: HTMLImageElement): GameMap {
       if (ground(x, y) === LAND.grass) props.push({ kind: 'house' + ((i % 3) * 2 + Math.floor(r() * 2)), x, y });
     }
   });
-  for (const k of [0, 2, 4]) { const v = spot(VILLAGES[k]); props.push({ kind: 'church', x: v.x - 36, y: v.y - 22 }); }
+  for (const k of [0, 2, 4, 6]) { const v = spot(VILLAGES[k]); props.push({ kind: 'church', x: v.x - 36, y: v.y - 22 }); }
   props.push({ kind: 'castle', ...castle }, { kind: 'windmill', ...mill }, { kind: 'house0', x: mill.x + 26, y: mill.y + 5 });
   for (let k = 0; k < 8; k++) if (Math.abs(k - 3.5) > 1) props.push({ kind: pick('house', 6), x: castle.x + (k - 3.5) * 24, y: castle.y + 34 + Math.abs(k - 3.5) * 6 + r() * 10 });
-  for (const [i, j] of [[20, 5], [45, 6], [5, 18], [34, 38], [47, 40], [20, 56], [58, 20]]) props.push({ kind: pick('ruin', 2), x: i * TILE, y: j * TILE });
+  for (const [i, j] of [[28, 6], [66, 7], [6, 20], [52, 48], [50, 26], [30, 70], [84, 24], [70, 84], [6, 84], [47, 62]]) props.push({ kind: pick('ruin', 2), x: i * TILE, y: j * TILE });
   for (const f of PLOTS) for (let k = 0; k < 7; k++) { const x = (f.x0 + r() * (f.x1 - f.x0)) * TILE, y = (f.y0 + r() * (f.y1 - f.y0)) * TILE; if (ground(x, y) === LAND.crop) props.push({ kind: 'hay', x, y }); }
   // Nothing may grow through buildings.
   const solid = props.filter((p) => /castle|church|windmill|ruin|house/.test(p.kind));

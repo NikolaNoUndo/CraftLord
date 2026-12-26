@@ -2,7 +2,7 @@
 // Units: 1 unit = 1 pixel of map art. Speeds are units/second, angles radians.
 
 export const TILE = 32;
-export const WORLD = 60 * TILE;
+export const WORLD = 90 * TILE;
 export const STEP = 1 / 60;
 
 export const DEFAULTS = {
@@ -50,4 +50,4 @@ export const ROCKET_DAMAGE = 38;
 export const RAM_DAMAGE = 24;
 export const LOW_HP = 30; //     below this the plane burns and slows down
 export const WEAPON_TIME = 9;
-export const ZEP = { hp: 330, first: 18, again: 30, speed: 34, half: 62, side: 17 };
+export const ZEP = { hp: 330, first: 18, again: 30, speed: 46, half: 62, side: 17 };
