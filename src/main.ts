@@ -92,6 +92,7 @@ function readBest(): Best[] {
 const nameBox = $('name') as HTMLInputElement;
 try { nameBox.value = localStorage.getItem('craftlord-name') ?? ''; } catch { /* storage may be blocked */ }
 function playerName() { return nameBox.value.trim().toUpperCase().slice(0, 8) || 'TI'; }
+nameBox.onkeydown = (e) => { if (e.key === 'Enter' && !($('go') as HTMLButtonElement).disabled) play(); };
 nameBox.oninput = () => { try { localStorage.setItem('craftlord-name', nameBox.value); } catch { /* same */ } };
 
 function fill(id: string, rows: (string | number)[][], mark = -1) {
