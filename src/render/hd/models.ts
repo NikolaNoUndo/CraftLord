@@ -156,7 +156,7 @@ const PAINT_HEAD = /* glsl */ `
     // Ribs under tight cloth, ailerons, seams.
     float rib=1.-smoothstep(.12,.5,w.x), a=p.x/2.05;
     slope=cos(a*6.2832)*.075*rib*step(1.,t); col*=1.-.07*smoothstep(.86,1.,tri(a+.5))*rib;
-    float ail=band(t,2.2,s*.52,wx); col*=1.-.55*max(hair(q-c*.24,.07,wz)*ail,max(hair(t-2.2,.07,wx),hair(t-s*.52,.07,wx))*step(c*.24,q));
+    float ail=band(t,2.2,s*.28,wx); col*=1.-.55*max(hair(q-c*.24,.07,wz)*ail,max(hair(t-2.2,.07,wx),hair(t-s*.28,.07,wx))*step(c*.24,q));
     return col;
   }`;
 const PAINT = /* glsl */ `
