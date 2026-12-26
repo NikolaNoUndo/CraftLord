@@ -402,7 +402,7 @@ export class HdView extends View {
     this.zep.root.position.set(z.px + (z.x - z.px) * alpha, this.alt + 2 + Math.sin(time * 0.8) * 2, z.py + (z.y - z.py) * alpha);
     this.zep.root.rotation.set(Math.sin(time * 0.6) * 0.02, -z.h, Math.sin(time * 0.5) * 0.03);
     this.zepFlash = Math.max(0, this.zepFlash - dt * 7);
-    this.zep.paint.emissive.setScalar(this.zepFlash);
+    this.zep.paint.emissive.setScalar(this.zepFlash); this.zep.worn(z.hp);
     for (const p of this.zep.props) p.rotation.z = time * 15;
 
     const live = new Set(sim.pickups.map((c) => c.id));
