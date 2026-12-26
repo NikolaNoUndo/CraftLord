@@ -1,9 +1,9 @@
 import '@fontsource/press-start-2p/latin-400.css';
 import '@fontsource/press-start-2p/latin-ext-400.css';
-import '@fontsource/barlow-condensed/latin-600.css';
-import '@fontsource/barlow-condensed/latin-700.css';
-import '@fontsource/barlow-condensed/latin-ext-600.css';
-import '@fontsource/barlow-condensed/latin-ext-700.css';
+import '@fontsource/jost/latin-700.css';
+import '@fontsource/jost/latin-900.css';
+import '@fontsource/jost/latin-ext-700.css';
+import '@fontsource/jost/latin-ext-900.css';
 import './style.css';
 import * as THREE from 'three';
 import { Sound } from './audio';
@@ -27,25 +27,97 @@ const MODES: Mode[] = ['flat', 'pixel', 'poly', 'hd'];
 
 // Let the title appear first; painting the map takes a moment.
 await new Promise((done) => setTimeout(done, 60));
-const gl = new THREE.WebGLRenderer({ canvas: $('world') as HTMLCanvasElement, antialias: false, powerPreference: 'high-performance' });
-gl.outputColorSpace = THREE.LinearSRGBColorSpace;
+function makeRenderer() {
+  const canvas = $('world') as HTMLCanvasElement;
+  const r = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
+  r.outputColorSpace = THREE.LinearSRGBColorSpace;
+  canvas.addEventListener('webglcontextlost', lostPicture);
+  canvas.addEventListener('webglcontextrestored', () => { clearTimeout(rescue); });
+  return r;
+}
+let rescue = 0, noteTimer = 0;
+let gl: THREE.WebGLRenderer;
+try { gl = makeRenderer(); } catch (e) { note('Igra ne može da pokrene 3D grafiku (WebGL) u ovom pregledaču.'); throw e; }
 const map = buildMap(await loadTileset());
 
 // One game, four ways to draw it. Each view is built the first time it is used.
 const pixelHud = new Hud($('hud') as HTMLCanvasElement), smoothHud = new HudHd($('hud') as HTMLCanvasElement);
+smoothHud.setMap(map);
 let hud: Hud = pixelHud;
 let pixelView: PixelView | undefined, polyView: PolyView | undefined, hdView: HdView | undefined;
-let view!: PixelView | PolyView | HdView, mode: Mode = 'flat';
+let view: PixelView | PolyView | HdView | undefined, mode: Mode = 'flat';
 function setMode(m: Mode) {
-  mode = m;
-  hud = m === 'hd' ? smoothHud : pixelHud;
-  $('world').classList.toggle('smooth', m === 'hd');
+  const next = m === 'hd' ? smoothHud : pixelHud;
   if (m === 'poly') view = polyView ??= new PolyView(gl, map);
-  else if (m === 'hd') view = hdView ??= new HdView(gl, map);
+  else if (m === 'hd') { hdView ??= new HdView(gl, map); if (view !== hdView) hdView.enter(); view = hdView; }
   else { pixelView ??= new PixelView(gl, map); pixelView.setFlat(m === 'flat'); view = pixelView; }
+  if (next !== hud) { hud.reset(); next.reset(); }
+  mode = wanted = m; hud = next;
+  $('world').classList.toggle('smooth', m === 'hd');
+  document.body.classList.toggle('hd', m === 'hd');
+  document.body.classList.remove('loading');
   resize();
-  for (const b of document.querySelectorAll<HTMLButtonElement>('#modes button')) b.setAttribute('aria-pressed', String(b.dataset.mode === m));
+  showWanted();
+  const go = $('go') as HTMLButtonElement;
+  if (go.disabled) { go.disabled = false; go.textContent = 'Poleti'; }
   try { localStorage.setItem('craftlord-mode-2', m); } catch { /* storage may be blocked */ }
+}
+function showWanted() { for (const b of document.querySelectorAll<HTMLButtonElement>('#modes button')) b.setAttribute('aria-pressed', String(b.dataset.mode === wanted)); }
+
+// The HD view takes a moment to build, so it is made ready behind a short note.
+// The latest choice counts: picking another look meanwhile simply wins.
+let wanted: Mode = 'flat', choice = 0, holding = false, hdJob: Promise<HdView> | undefined;
+async function buildHd() {
+  await new Promise<void>((done) => { setTimeout(done, 200); requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done))); }); // let the note appear
+  const t0 = performance.now(), v = new HdView(gl, map), t1 = performance.now();
+  await v.prepare(sim, me);
+  performance.measure('hd-build', { start: t0, end: t1 }); performance.measure('hd-shaders', { start: t1, end: performance.now() });
+  return v;
+}
+async function chooseMode(m: Mode) {
+  const mine = ++choice;
+  holding = false; wanted = m;
+  showWanted();
+  if (m !== 'hd' || hdView) { note(); setMode(m); return; }
+  holding = true;
+  note('Učitavam 3D HD', true);
+  const job = (hdJob ??= buildHd());
+  try {
+    const v = await job;
+    if (mine !== choice) { hdView ??= v; return; }
+    hdView = v;
+    holding = false; note(); setMode('hd');
+  } catch (e) {
+    console.error(e);
+    if (hdJob === job) hdJob = undefined;
+    if (mine === choice) backToFlat('3D HD ne radi na ovom računaru. Vraćen je Čist 2D.');
+  }
+}
+function backToFlat(why: string) {
+  choice++; holding = false; hdView = hdJob = undefined;
+  try { setMode('flat'); } catch (e) { console.error(e); }
+  note(why);
+}
+/** The graphics card was reset. Wait for the browser to bring it back, or start a new canvas. */
+function lostPicture() {
+  const hd = wanted === 'hd';
+  if (state === 'play') setState('pause');
+  hdView = hdJob = undefined;
+  if (hd) backToFlat('Grafika je prekinuta. Vraćen je Čist 2D.');
+  clearTimeout(rescue);
+  rescue = window.setTimeout(() => {
+    const old = $('world'), fresh = document.createElement('canvas');
+    fresh.id = 'world';
+    old.replaceWith(fresh);
+    pixelView = polyView = hdView = view = undefined;
+    try { gl.dispose(); gl = makeRenderer(); setMode(mode === 'hd' ? 'flat' : mode); } catch (e) { console.error(e); note('Grafika se nije vratila. Osveži stranicu.'); }
+  }, 2500);
+}
+function note(text = '', busy = false) {
+  const el = $('toast');
+  clearTimeout(noteTimer);
+  el.textContent = text; el.hidden = !text; el.classList.toggle('busy', busy);
+  if (text && !busy) noteTimer = window.setTimeout(() => note(), 7000);
 }
 
 const sound = new Sound();
@@ -53,14 +125,11 @@ const controls = new Controls($('stage'));
 const togglePanel = setupPanel();
 function resize() {
   const d = devicePixelRatio || 1;
-  view.resize(innerWidth, innerHeight, d);
+  view?.resize(innerWidth, innerHeight, d);
   hud.resize(innerWidth, innerHeight, d);
 }
 addEventListener('resize', resize);
-let first: string | null = null;
-try { first = localStorage.getItem('craftlord-mode-2'); } catch { /* same */ }
-setMode(MODES.includes(first as Mode) ? (first as Mode) : 'flat');
-for (const b of document.querySelectorAll<HTMLButtonElement>('#modes button')) b.onclick = () => setMode(b.dataset.mode as Mode);
+for (const b of document.querySelectorAll<HTMLButtonElement>('#modes button')) b.onclick = () => void chooseMode(b.dataset.mode as Mode);
 
 const sim = new Sim((Math.random() * 1e9) | 0);
 const me = sim.add('TI', false);
@@ -80,6 +149,7 @@ function setState(s: typeof state) {
   sound.pause(s === 'pause');
 }
 function play() {
+  if (!view) return; // still loading
   if (state !== 'pause') { sim.restart(); sim.events.length = 0; hud.reset(); hud.shout('3 MINUTA!', '#ffc857'); }
   me.name = playerName();
   $('result').textContent = '';
@@ -131,22 +201,20 @@ function finish() {
 }
 showBest();
 $('go').onclick = play;
-($('go') as HTMLButtonElement).disabled = false;
-$('go').textContent = 'Poleti';
 controls.onKey = (c) => {
   if (c === 'Enter' && state !== 'play' && document.activeElement?.tagName !== 'BUTTON') play();
   else if (c === 'Escape' || c === 'KeyP') { if (state === 'play') setState('pause'); else if (state === 'pause') play(); }
   else if (c === 'KeyT') togglePanel();
-  else if (c === 'KeyV') setMode(MODES[(MODES.indexOf(mode) + 1) % MODES.length]);
-  else if (c === 'KeyC') view.chase = !view.chase;
+  else if (c === 'KeyV') void chooseMode(MODES[(MODES.indexOf(wanted) + 1) % MODES.length]);
+  else if (c === 'KeyC') { if (view) view.chase = !view.chase; }
   else if (c === 'KeyM') sound.mute();
 };
 addEventListener('blur', () => { if (state === 'play') setState('pause'); });
 void document.fonts.load('8px "Press Start 2P"', 'AČĆ').then(() => pixelHud.fontReady());
-for (const w of [600, 700]) void document.fonts.load(`${w} 20px "Barlow Condensed"`, 'AČĆ');
+void Promise.all([700, 900].map((w) => document.fonts.load(`${w} 20px Jost`, 'AČĆ'))).then(() => smoothHud.fontReady());
 
 const STREAKS = ['', '', 'DUPLO!', 'TROSTRUKO!', 'RASPAD!', 'NEZAUSTAVLJIV!'];
-function react() {
+function react(view: PixelView | PolyView | HdView) {
   const live = state === 'play';
   const vol = (x: number, y: number) => (live ? Math.max(0, 1 - Math.hypot(x - me.x, y - me.y) / 520) : 0);
   for (const e of sim.events) {
@@ -188,8 +256,10 @@ function react() {
 // The rules always run at 60 steps a second, whatever the screen's speed.
 let last = performance.now(), bank = 0, clock = 0;
 function advance(real: number) {
-  const dt = state === 'pause' ? 0 : real;
-  if (state !== 'pause') {
+  if (!view) return;
+  // The fight waits while the HD view is being built.
+  const still = state === 'pause' || (holding && state === 'play'), dt = still ? 0 : real;
+  if (!still) {
     clock += dt; bank += dt;
     if (state === 'play') controls.read(me.input);
     while (bank >= STEP) {
@@ -198,19 +268,29 @@ function advance(real: number) {
       for (const b of crew) b.think(STEP);
       sim.step();
     }
-    react();
+    react(view);
     if (endWait > 0 && (endWait -= real) <= 0) finish();
   }
-  view.draw(sim, me, bank / STEP, dt, clock);
-  hud.draw(sim, me, view, dt, state === 'play' || state === 'pause');
+  if (!gl.getContext().isContextLost()) {
+    view.draw(sim, me, bank / STEP, dt, clock);
+    hud.draw(sim, me, view, dt, state === 'play' || state === 'pause');
+  }
   sound.fly(Math.hypot(me.vx, me.vy), state === 'play' && me.alive);
   sound.music(state === 'play');
 }
 function frame(now: number) {
+  requestAnimationFrame(frame);
   const dt = Math.min(0.1, Math.max(0, (now - last) / 1000));
   last = now;
-  advance(dt);
-  requestAnimationFrame(frame);
+  try { advance(dt); } catch (e) {
+    if (mode !== 'hd') throw e;
+    console.error(e);
+    backToFlat('3D HD je stao. Vraćen je Čist 2D.');
+  }
 }
-if (new URLSearchParams(location.search).has('test')) Object.assign(window, { game: { sim, me, advance, play, setMode, view: () => view } });
+if (new URLSearchParams(location.search).has('test')) Object.assign(window, { game: { sim, me, advance, play, setMode, chooseMode, view: () => view, hud: () => hud } });
 else requestAnimationFrame(frame);
+
+let first: string | null = null;
+try { first = localStorage.getItem('craftlord-mode-2'); } catch { /* storage may be blocked */ }
+void chooseMode(MODES.includes(first as Mode) ? (first as Mode) : 'flat');

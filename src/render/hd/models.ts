@@ -7,7 +7,7 @@ import { ZEP } from '../../sim/config';
 import type { PickupKind } from '../../sim/sim';
 import { noise } from '../px';
 import { PICK_COLOR } from '../sprites';
-import { type Paint, dress, lathe, lin, model, part, picture } from './kit';
+import { type Paint, type V3, dress, lathe, lin, model, part, picture } from './kit';
 
 const rbox = (w: number, h: number, d: number, r = 0.4) => new RoundedBoxGeometry(w, h, d, 2, Math.min(r, w / 2.1, h / 2.1, d / 2.1));
 const cyl = (a: number, b: number, h: number, seg = 20) => new THREE.CylinderGeometry(a, b, h, seg);

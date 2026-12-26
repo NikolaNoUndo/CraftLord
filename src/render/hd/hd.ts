@@ -18,6 +18,7 @@ import { GLSL, L, SUN, dress, lin, model, part, uniforms } from './kit';
 import { type Land, makeLand } from './land';
 import { COATS, type Craft, airship, balloon, buildings, cloud, craft, crateBox, crateMaterial, sails, wave } from './models';
 import { wallMaterial } from './village';
+import { LEVELS, Pace } from './pace';
 
 const CHUNK = 320; // props are grouped, so what is off screen costs nothing
 const SHADOW = 1180; // width of the area with sun shadows
@@ -52,10 +53,10 @@ export class HdView extends View {
   private zep = airship();
   private zepFlash = 0;
   private land!: Land;
-  // Quality adapts to the computer: 1 = full resolution.
-  private scale = 1;
-  private frameTime = 1 / 60;
-  private settle = 2;
+  // Quality adapts to the computer, see pace.ts.
+  private pace = new Pace();
+  private clock = 0;
+  private full?: { samples: number; shadow: number }; // what the constructor asked for
   private css = { w: 1, h: 1, dpr: 1 };
 
   constructor(gl: THREE.WebGLRenderer, map: GameMap) {
@@ -105,9 +106,20 @@ export class HdView extends View {
   resize(w: number, h: number, dpr: number) {
     this.css = { w, h, dpr };
     super.resize(w, h, dpr);
-    this.width = Math.max(2, Math.round(this.width * this.scale)); this.height = Math.max(2, Math.round(this.height * this.scale));
+    this.pace.sized(w * h * dpr * dpr);
+    const q = LEVELS[this.pace.level], c = this.composer, sh = this.sun.shadow;
+    // Never more pixels than a 2560x1440 screen has: very dense screens hide the difference.
+    const k = q.scale * Math.min(1, Math.sqrt(3.7e6 / (this.width * this.height)));
+    this.width = Math.max(64, Math.round(this.width * k)); this.height = Math.max(64, Math.round(this.height * k));
+    this.full ??= { samples: c.readBuffer.samples, shadow: sh.mapSize.x };
+    const samples = Math.round(this.full.samples * q.msaa), size = this.full.shadow * q.shadow;
+    for (const t of [c.renderTarget1, c.renderTarget2]) if (t.samples !== samples) { t.samples = samples; t.dispose(); }
+    if (sh.mapSize.x !== size) { sh.mapSize.set(size, size); sh.map?.dispose(); sh.map = null; }
+    c.passes[c.passes.length - 1].needsSwap = false; // it draws to the screen, so one big buffer is enough
     this.gl.setSize(this.width, this.height, false);
-    this.composer.setSize(this.width, this.height);
+    c.setSize(this.width, this.height);
+    this.bloom.enabled = q.bloom > 0;
+    if (q.bloom > 0 && q.bloom < 1) this.bloom.setSize(this.width * q.bloom, this.height * q.bloom);
     this.grade.uniforms.aspect.value = this.width / this.height;
     this.camera.aspect = this.width / this.height;
     this.camera.updateProjectionMatrix();
@@ -116,17 +128,59 @@ export class HdView extends View {
     const v = new THREE.Vector3(x, z, y).project(this.camera);
     return { x: v.x * 0.5 + 0.5, y: 0.5 - v.y * 0.5, behind: v.z > 1 };
   }
-  /** Slow computers get fewer pixels instead of a jerky picture. */
+  /** Slow computers get a simpler picture instead of a jerky one. */
   private adapt(dt: number) {
-    if (dt <= 0) return;
-    this.frameTime += (Math.min(dt, 0.1) - this.frameTime) * 0.04;
-    if ((this.settle -= dt) > 0) return;
-    if (this.frameTime > 1 / 42 && this.scale > 0.5) {
-      this.scale = Math.max(0.5, this.scale - 0.17);
-      this.settle = 1.6; this.frameTime = 1 / 60;
-      if (this.scale <= 0.5) { this.bloom.enabled = false; this.sun.shadow.mapSize.set(1024, 1024); this.sun.shadow.map?.dispose(); this.sun.shadow.map = null; }
-      this.resize(this.css.w, this.css.h, this.css.dpr);
+    const now = performance.now(), gap = (now - this.clock) / 1000;
+    this.clock = now;
+    if (dt <= 0 || document.hidden) { this.pace.rest(1); return; }
+    if (this.pace.tick(gap)) this.resize(this.css.w, this.css.h, this.css.dpr);
+  }
+  /** Call when this view comes on screen: start clean, without a swoop from where it was last used. */
+  enter() {
+    (this as unknown as { placed: boolean }).placed = false;
+    this.parts = []; this.shake = this.wide = 0;
+    for (const p of this.poses) if (p) p.trail = [[], []];
+    this.pace.rest(3);
+  }
+  /**
+   * Gets everything ready off screen, so the first fight does not stutter:
+   * makes one of each thing, compiles the shaders in the background, then
+   * draws a tiny hidden frame that sends all models to the graphics card.
+   */
+  async prepare(sim: Sim, me: Plane) {
+    const { gl, composer, scene, camera } = this, sm = gl.shadowMap, was = { on: sm.enabled, type: sm.type };
+    const zep = { ...sim.zep, alive: true }, pickups = PICKUPS.map((kind, i) => ({ id: -1 - i, kind, x: me.x + i * 30, y: me.y, life: 9 }));
+    const all = Object.create(sim, { zep: { value: zep }, pickups: { value: pickups } }) as Sim;
+    const keep = () => { sm.enabled = was.on; sm.type = was.type; };
+    let broken = '';
+    const report = gl.debug.onShaderError;
+    gl.debug.onShaderError = (c, p, v, f) => { broken = [c.getProgramInfoLog(p), c.getShaderInfoLog(v), c.getShaderInfoLog(f)].join('\n').trim() || 'shader'; console.error('HD shader:', broken); };
+    const render = composer.render;
+    try {
+      composer.render = () => {};
+      this.draw(all, me, 1, 0, 0);
+      gl.setRenderTarget(composer.readBuffer);
+      const ready = gl.compileAsync(scene, camera);
+      gl.setRenderTarget(null); keep();
+      await Promise.race([ready, new Promise((r) => setTimeout(r, 20000))]);
+      if (gl.getContext().isContextLost()) throw new Error('context lost');
+      const hidden: THREE.Object3D[] = [];
+      scene.traverse((o) => {
+        if (!(o as THREE.Mesh).isMesh || !o.frustumCulled) return;
+        if ((o as THREE.InstancedMesh).isInstancedMesh) (o as THREE.InstancedMesh).computeBoundingSphere();
+        o.frustumCulled = false; hidden.push(o);
+      });
+      was.on = sm.enabled; was.type = sm.type; // the other view kept drawing meanwhile
+      this.draw(all, me, 1, 0, 0);
+      composer.render = render; composer.renderToScreen = false;
+      composer.render(0);
+      for (const o of hidden) o.frustumCulled = true;
+    } finally {
+      composer.render = render; composer.renderToScreen = true;
+      gl.setRenderTarget(null); keep();
+      gl.debug.onShaderError = report;
     }
+    if (broken) throw new Error('HD shader failed');
   }
 
   // ---- sky and light --------------------------------------------------------
