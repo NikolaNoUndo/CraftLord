@@ -1,5 +1,5 @@
 // Smooth models for the HD view. The cast is the same as in low poly: planes
-// with faces and robot pilots, the airship, balloons with crates, the village.
+// with their pilots, the airship, balloons with crates, the village.
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
@@ -102,17 +102,17 @@ export { cloud } from './clouds';
 // ---- aircraft --------------------------------------------------------------
 export interface Coat { main: string; light: string; dark: string }
 export const COATS: Coat[] = [
-  { main: '#e8392a', light: '#fff0d8', dark: '#7d1626' }, { main: '#2d6fe8', light: '#f2f8ff', dark: '#132f74' }, { main: '#8a4fe0', light: '#ffdf94', dark: '#3d2180' }, { main: '#16bdd2', light: '#f4ffff', dark: '#0a4560' },
-  { main: '#c3c9d3', light: '#ffffff', dark: '#37435c' }, { main: '#ffc21c', light: '#fff6cf', dark: '#2a201c' }, { main: '#2b3560', light: '#ff6a55', dark: '#12152c' }, { main: '#f0609c', light: '#fff3ee', dark: '#8c2456' },
+  { main: '#cf2a20', light: '#f6ead2', dark: '#5c1018' }, { main: '#2459c6', light: '#eef3fa', dark: '#0f2658' }, { main: '#6d3fc0', light: '#f0cf82', dark: '#2c1760' }, { main: '#1398b4', light: '#eef8f8', dark: '#083a50' },
+  { main: '#bcc3ce', light: '#ffffff', dark: '#2f3a52' }, { main: '#f0b312', light: '#fff3cc', dark: '#231b18' }, { main: '#26305a', light: '#f0604a', dark: '#0f1226' }, { main: '#d8488a', light: '#fdf0ea', dark: '#6e1a44' },
 ];
-const SCARF = ['#ffd23f', '#ff5a3c', '#2fd6b4', '#ff4a78', '#e8392a', '#e8392a', '#ffd23f', '#3458e0'];
+const NUMBER = [7, 2, 3, 4, 9, 5, 6, 8];
 /** Paint reflects only part of the light, so that white does not burn out. */
 const tone = (hex: string) => { const c = lin(hex); return c.multiplyScalar(1 / (1 + 0.95 * (c.r * 0.2126 + c.g * 0.7152 + c.b * 0.0722))); };
 
 /** What a piece is made of. The shader paints each kind, pixel by pixel. */
 const K = { own: 0, metal: 1, matte: 2, main: 3, light: 4, dark: 5, top: 6, low: 7, tail: 8, fin: 9, body: 10, bot: 11, scarf: 12, nose: 13, cowl: 14, spat: 15, hull: 20, zfin: 21 };
 const UP = { s: 18, c: 9.8, z: -4.6, y: 7.7, rise: 0.03 }, LOW = { s: 14.6, c: 7.8, z: -2.8, y: -1.7, rise: 0.07 }, TAIL = { s: 7.8, c: 5.8, z: 12.7, y: 2.5, rise: 0.02 };
-const MASK = { z: -15, w: 37, h: 25 }; // the face of the airship
+const CREST = { z: -8, side: 24.3 }; // medallions on the airship: on top and on both flanks
 const f1 = (v: number) => v.toFixed(3);
 
 const PAINT_HEAD = /* glsl */ `
@@ -123,7 +123,7 @@ const PAINT_HEAD = /* glsl */ `
   float hair(float d,float half1,float w){ return under(abs(d)-half1,w)*min(1.,half1*2./w); }
   float tri(float x){ return abs(fract(x)-.5)*2.; }
   // s: half span, c: chord, q: place along the chord, t: distance to the tip.
-  vec3 wing(vec3 p,vec3 w,float s,float c,float z,float disc,inout float slope){
+  vec3 wing(vec3 p,vec3 w,float s,float c,float z,inout float slope){
     float u=abs(p.x), t=s-u, q=p.z-z, wx=w.x*.7+.004, wz=w.z*.7+.004, wd=max(wx,wz);
     vec3 col=uMain; float edge=under(q+c*.5-1.,wz);
     if(uStyle<.5){ col=mix(col,uLight,under(t-4.3,wx)); col=mix(col,uDark,band(t,4.3,4.85,wx)); col=mix(col,uLight,band(t,5.45,5.95,wx)); }
@@ -135,33 +135,49 @@ const PAINT_HEAD = /* glsl */ `
     else if(uStyle<6.5){ float d=t-2.*tri(q/3.1); col=mix(col,uLight,max(under(d-2.6,wd),band(d,3.4,3.9,wd))); }
     else { float d=q+c*.5-1.-1.5*sqrt(max(0.,1.-pow(tri(p.x/4.+.5),2.))); edge=max(under(d,wd),under(t-1.8,wx)); }
     col=mix(col,uLight,edge); if(uStyle<3.5) col=mix(col,uDark,band(q+c*.5,1.,1.22,wz)*.85);
-    if(disc>.5&&uStyle<4.5){ float r=length(vec2(t-7.6,q-.2)); col=mix(col,uDark,under(r-2.35,wd)); col=mix(col,uLight,under(r-2.05,wd)); col=mix(col,uMain,under(r-1.3,wd)); col=mix(col,uLight,under(r-.5,wd)); }
     // Ribs under tight cloth, ailerons, seams.
     float rib=1.-smoothstep(.12,.5,w.x), a=p.x/2.05;
     slope=cos(a*6.2832)*.075*rib*step(1.,t); col*=1.-.07*smoothstep(.86,1.,tri(a+.5))*rib;
     float ail=band(t,2.2,s*.28,wx); col*=1.-.55*max(hair(q-c*.24,.07,wz)*ail,max(hair(t-2.2,.07,wx),hair(t-s*.28,.07,wx))*step(c*.24,q));
+    // Rivets along the spars, paint worn off the leading edge.
+    float near1=1.-smoothstep(.09,.32,w.x), dots=min(length(vec2((fract(p.x/.7)-.5)*.7,q+c*.27)),length(vec2((fract(p.x/.7)-.5)*.7,q-c*.17)));
+    col*=1.-.4*under(dots-.1,wx)*near1;
+    float chip=step(.66,vn(p.xz*vec2(1.9,2.7)+uStyle*9.))*under(q+c*.5-.15-.7*vn(p.xz*3.1),wz); col=mix(col,vec3(.3,.31,.33),chip*.75);
     return col;
-  }`;
+  }
+  // The emblem (half1 0) or the number (half1 1) around l=0. gx, gy: how l changes from pixel to pixel.
+  vec2 stamp(vec2 l,vec2 size,float half1,vec2 gx,vec2 gy){ vec2 e=l/size; if(abs(e.x)>.48||abs(e.y)>.48) return vec2(0.); vec2 k=vec2(.5,1.)/size;
+    return textureGrad(uFace,vec2((e.x+.5+half1)*.5,e.y+.5),gx*k,gy*k).rg; }`;
 const PAINT = /* glsl */ `
   vec3 c=diffuseColor.rgb, fw=fwidth(vP); float slope=0., rough1=.4, metal1=0., coat1=1., kd=floor(vK+.5); float burn=0.; bool bee=uStyle>4.5&&uStyle<5.5;
-  vec4 art=texture2D(uFace, uStyle<0. ? vec2(atan(vP.x,max(vP.y,.01))*18./${f1(MASK.w)}+.5,.5-(vP.z-(${f1(MASK.z)}))/${f1(MASK.h)}) : vec2(vP.x/17.+.5,.5-(vP.z-(${f1(UP.z + 0.45)}))/8.5));
+  vec2 pl=uStyle<0.?vec2(atan(vP.x,vP.y)*18.,vP.z):kd>8.5&&kd<9.5?vP.zy:vP.xz, gx=dFdx(pl), gy=dFdy(pl);
   vec3 mark=bee?uDark:uLight; // the colour of stripes on tail and body
   if(kd<.5){}
   else if(kd<1.5){ rough1=.34; metal1=.8; coat1=.2; }
   else if(kd<2.5){ rough1=.82; coat1=.06; }
   else if(kd<3.5) c=uMain; else if(kd<4.5) c=uLight; else if(kd<5.5) c=uDark;
-  else if(kd<6.5){ c=wing(vP,fw,${f1(UP.s)},${f1(UP.c)},${f1(UP.z)},1.,slope); if(vNo.y>0.) c=mix(c,art.rgb*.62,art.a*step(abs(vP.x),8.5)); else c*=mix(.62,1.,smoothstep(2.,8.,abs(vP.x))); }
-  else if(kd<7.5){ c=wing(vP,fw,${f1(LOW.s)},${f1(LOW.c)},${f1(LOW.z)},0.,slope); c*=mix(.5,1.,smoothstep(2.6,6.5,abs(vP.x))); }
+  else if(kd<6.5){ c=wing(vP,fw,${f1(UP.s)},${f1(UP.c)},${f1(UP.z)},slope);
+    if(vNo.y>0.){ float u=abs(vP.x), q=vP.z-(${f1(UP.z)}), wx=fw.x*.7+.004, wd=max(fw.x,fw.z)*.7+.004; bool pale=uStyle<.5||uStyle>6.5||(uStyle>2.5&&uStyle<3.5), steel=uStyle>3.5&&uStyle<4.5;
+      vec3 em=pale||bee?uDark:uLight, no=bee||steel?uDark:uLight, rim=bee||steel?uLight:uDark;
+      // The middle: a broad band, or a pair of fine lines, with the pilot's emblem.
+      if(pale||steel){ c=mix(c,(steel?uDark:uLight)*(1.-.25*hair(q+${f1(UP.c * 0.27)},.05,fw.z)),under(u-3.7,wx)); c=mix(c,steel?uLight:uDark,band(u,3.95,4.25,wx)); }
+      else { c=mix(c,mark,band(u,3.9,4.2,wx)); c=mix(c,mark,band(u,4.5,4.62,wx)*.9); }
+      vec2 e=stamp(vec2(vP.x,-q+.25),vec2(6.6,8.2),0.,gx,gy); c=mix(c,em,smoothstep(.4,.6,e.r));
+      vec2 d=stamp(vec2(u*sign(vP.x)-sign(vP.x)*8.6,-q+.25),vec2(8.2,7.),1.,gx,gy); c=mix(c,rim,smoothstep(.4,.6,d.g)); c=mix(c,no,smoothstep(.4,.6,d.r));
+      float cap=length(vec2(vP.x-5.25,q+3.1)); c=mix(c,uDark*.6,under(cap-.5,wd)); float inc=under(cap-.38,wd); c=mix(c,vec3(.34),inc); metal1=inc*.8; }
+    else c*=mix(.62,1.,smoothstep(2.,8.,abs(vP.x))); }
+  else if(kd<7.5){ c=wing(vP,fw,${f1(LOW.s)},${f1(LOW.c)},${f1(LOW.z)},slope); c*=mix(.5,1.,smoothstep(2.6,6.5,abs(vP.x))); }
   else if(kd<8.5){ float u=${f1(TAIL.s)}-abs(vP.x), q=vP.z-${f1(TAIL.z)}; c=mix(uMain,mark,max(under(u-2.2,fw.x),band(u,2.9,3.3,fw.x))); c*=1.-.55*hair(q-.6,.07,fw.z); c*=mix(.6,1.,smoothstep(.6,2.6,abs(vP.x))); }
-  else if(kd<9.5){ float y=vP.y-(vP.z-13.)*.12; c=mix(uMain,mark,max(under(7.1-y,fw.y),band(y,6.1,6.6,fw.y))); c=mix(c,uDark,band(y,5.55,5.8,fw.y)*.8); c*=1.-.6*hair(vP.z-13.5,.08,fw.z); }
+  else if(kd<9.5){ float y=vP.y-(vP.z-13.)*.12; c=mix(uMain,mark,max(under(7.1-y,fw.y),band(y,6.1,6.6,fw.y))); c=mix(c,uDark,band(y,5.55,5.8,fw.y)*.8); c=mix(c,bee?uDark:uLight,smoothstep(.4,.6,stamp(vec2(vP.z-12.1,vP.y-4.1),vec2(2.9,2.9),0.,gx,gy).r)); c*=1.-.6*hair(vP.z-13.5,.08,fw.z); }
   else if(kd<10.5){
     float y=vP.y-1.1-max(0.,vP.z-3.)*.085, wy=fw.y+.004, wz=fw.z+.004, n=(vP.z+5.)/20.;
     c=mix(uMain,uDark,under(y+1.9-n*1.2,wy)); c=mix(c,mark,under(abs(y+.35-n*.7)-(1.15-n),wy));
     c=mix(c,mark,under(abs(vP.x)-(.75-n*.3),fw.x+.004)*step(0.,vNo.y)*step(2.4,y+n*2.));
     c=mix(c,mark,under(13.3-vP.z,wz)); c=mix(c,uDark,band(vP.z,12.7,13.1,wz));
     c*=1.-.45*max(hair(vP.z+1.2,.06,wz),max(hair(vP.z-8.2,.06,wz),hair(vP.z+3.9,.06,wz)));
-    c*=mix(.68,1.,smoothstep(-.5,2.6,vP.z))*mix(.72,1.,smoothstep(-3.4,-.6,vP.y-1.)); }
-  else if(kd<11.5){ c=uBot; rough1=.3; }
+    c*=mix(.68,1.,smoothstep(-.5,2.6,vP.z))*mix(.72,1.,smoothstep(-3.4,-.6,vP.y-1.));
+    c*=1.-.5*smoothstep(1.3,.2,abs(vP.y+.9+vP.z*.04))*smoothstep(-3.6,-2.,vP.z)*smoothstep(9.,-1.,vP.z)*(.55+.45*vn(vec2(vP.z*.5,vP.y*4.))); }
+  else if(kd<11.5){ float seam=max(hair(abs(vP.x)-.42,.045,fw.x+.004)*step(.9,vP.y),hair(vP.y-1.25,.045,fw.y+.004)*step(.5,vP.z)); c=uBot*(.82+.36*vn(vP.xz*2.3+vP.y*1.7))*(1.-.6*seam); rough1=.5; coat1=.22; }
   else if(kd<12.5){ c=uScarf; rough1=.85; coat1=0.; }
   else if(kd<13.5){ c=mix(uStyle>3.5?uDark:uLight,uMain,band(vP.z,-12.5,-11.7,fw.z+.004)); }
   else if(kd<14.5){ vec2 r=vP.xy-vec2(0.,1.); float in1=step(dot(vNo.xy,r),-.05); bool plain=uStyle<.5||uStyle>3.5; vec3 a=plain?uMain:uLight, b=bee?uDark:plain?uLight:uMain;
@@ -173,10 +189,12 @@ const PAINT = /* glsl */ `
     c=mix(uLight,uMain,smoothstep(-wa,wa,.5-abs(mod(a,2.)-.5))); c=mix(c,uScarf*.8,hair(fract(a+.5)-.5,.012,wa)*.7);
     c=mix(c,uDark,max(under(z+49.,wz),under(56.-z,wz)));
     float ring=min(min(abs(z+48.),abs(z-55.)),min(abs(z-31.),abs(z+35.))); c=mix(c,uDark,under(ring-1.25,wz)); c=mix(c,uScarf,under(ring-.85,wz));
-    float ax=atan(vP.x,max(vP.y,.01))*18.; vec2 m=vec2(ax/19.6,(z-(${f1(MASK.z)}))/14.4); m*=m; float d=(pow(dot(m,m),.25)-1.)*15.;
-    if(vNo.y>0.){ float wm=length(fw)*.6+.01; c=mix(c,uScarf,under(d,wm)); c=mix(c,uDark*1.5,under(d+.7,wm)); c=mix(c,art.rgb*.62,art.a*step(abs(ax),${f1(MASK.w / 2 - 0.3)})); }
+    float ax=pl.x, top1=step(abs(ax),12.), wm=length(fw)*.6+.01; vec2 l=top1>.5?vec2(ax,${f1(CREST.z)}-z):vec2(z-(${f1(CREST.z)}),${f1(CREST.side)}-abs(ax)); float d=length(l);
+    c=mix(c,uScarf,under(d-10.6,wm)); c=mix(c,uDark,under(d-9.9,wm)); c=mix(c,uScarf,band(d,9.1,9.35,wm));
+    c=mix(c,uScarf*1.15,smoothstep(.4,.6,stamp(l,vec2(16.6),0.,top1>.5?gx:gx.yx,top1>.5?gy:gy.yx).r));
     c*=mix(.6,1.,smoothstep(-19.,-6.,vP.y)); }
   else { float r=max(abs(vP.x),abs(vP.y)), wr=max(fw.x,fw.y)*.7+.01; c=mix(uMain,uLight,under(19.8-r,wr)); c=mix(c,uScarf,band(r,19.,19.8,wr)); c=mix(c,uLight,band(r,16.6,17.4,wr)); c*=1.-.5*hair(vP.z-52.,.14,fw.z+.01); }
+  if(kd>2.5&&kd<16.&&(kd<10.5||kd>12.5)) c*=.9+.12*vn(vP.xz*.55+vP.y*.5)+.08*vn(vP.xz*2.3+vP.y*1.9); // sun and weather
   if(uFx.z>.01){ float lo=1.-uFx.z*.62; vec2 sp=vP.xz*(uStyle<0.?.12:.3)+vP.y*.2+uStyle*7.; burn=smoothstep(lo,lo+.26,fbm(sp)+.3*(vn(sp*7.)-.5)+.1*smoothstep(6.,-8.,vP.z)); float b=burn; c=mix(c,vec3(.03,.024,.022),b*.85); coat1*=1.-b*.9; rough1=mix(rough1,.9,b); }
   diffuseColor.rgb=c;`;
 
@@ -196,8 +214,8 @@ function lacquer(style: number, main: string, light: string, dark: string, bot: 
     after('clearcoat_normal_fragment_begin', 'clearcoatNormal=normalize(mix(clearcoatNormal,normal,.6));');
     after('lights_physical_fragment', 'material.clearcoat=coat1;');
     // Hits and the shield light up the edges, so the colours stay readable.
-    after('emissivemap_fragment', `float rim1=1.-abs(dot(normal,normalize(vViewPosition))), hit1=max(uFx.x,emissive.r);
-      totalEmissiveRadiance=hit1*(diffuseColor.rgb*.9+vec3(1.,.55,.28)*(.06+.8*rim1*rim1))
+    after('emissivemap_fragment', `float rim1=1.-abs(dot(normal,normalize(vViewPosition))), hit1=uStyle<0.?emissive.r:uFx.x;
+      totalEmissiveRadiance=(uStyle<0.?vec3(0.):diffuseColor.rgb*emissive*2.)+hit1*(diffuseColor.rgb*.9+vec3(1.,.55,.28)*(.06+.8*rim1*rim1))
         +uFx.y*vec3(.12,.6,1.)*(.015+1.1*rim1*rim1*rim1+.22*smoothstep(.93,1.,sin(vP.z*.3-uTime*8.)))
         +vec3(1.6,.34,.04)*smoothstep(.62,.8,uFx.z)*smoothstep(.12,.4,burn)*smoothstep(.75,.4,burn)*(.6+.4*sin(uTime*11.+vP.x*1.3+vP.z));`);
     // A soft shoulder: strong light gives a gentle gleam instead of a white blot.
@@ -254,53 +272,47 @@ function plank(w: { s: number; c: number; z: number; y: number; rise: number }, 
   return loft(rings);
 }
 
-const INK = '#1d1626';
-/** The face on the upper wing. It is seen at a slant, so it is drawn tall. */
-function faceArt(mean: boolean) {
-  return picture(1024, 512, (c) => {
-    c.lineCap = c.lineJoin = 'round';
-    const oval = (x: number, y: number, a: number, b: number, fill: string) => { c.fillStyle = fill; c.beginPath(); c.ellipse(x, y, a, b, 0, 0, 7); c.fill(); };
-    for (const s of [-1, 1]) {
-      c.save(); c.translate(512 + s * 196, mean ? 214 : 196); c.scale(s, 1);
-      oval(0, 0, 134, 166, INK);
-      c.save(); c.beginPath(); c.ellipse(0, 2, 114, 146, 0, 0, 7); c.clip();
-      const g = c.createLinearGradient(0, -150, 0, 150); g.addColorStop(0, mean ? '#ffd9a0' : '#cfe0f2'); g.addColorStop(0.45, mean ? '#fff3c8' : '#ffffff'); g.addColorStop(1, '#ffffff'); c.fillStyle = g; c.fillRect(-140, -160, 280, 330);
-      if (mean) { oval(-30, 22, 52, 66, '#c8321f'); oval(-30, 22, 30, 42, INK); oval(-44, 0, 13, 17, '#ffffff'); }
-      else { oval(-22, 10, 76, 100, '#6a3a1c'); oval(-22, 22, 66, 82, '#a8622a'); oval(-22, 6, 50, 72, INK); oval(-22 - 22 * s, -34, 27, 36, '#ffffff'); oval(-22 + 24 * s, 46, 13, 17, 'rgba(255,255,255,.85)'); }
-      c.restore();
-      if (mean) { c.fillStyle = INK; c.beginPath(); c.moveTo(-160, 6); c.quadraticCurveTo(-168, -44, -140, -56); c.lineTo(128, -196); c.quadraticCurveTo(170, -200, 160, -150); c.quadraticCurveTo(30, -62, -160, 6); c.fill(); }
-      else { c.strokeStyle = INK; c.lineWidth = 24; c.beginPath(); c.arc(4, -10, 168, -2.05, -1.05); c.stroke(); oval(110, 196, 62, 40, 'rgba(255,120,110,.62)'); }
-      c.restore();
-    }
-    c.lineWidth = 20; c.strokeStyle = INK; c.beginPath();
-    if (mean) { // a crooked, clenched scowl
-      c.moveTo(376, 492); c.bezierCurveTo(400, 372, 624, 372, 648, 492); c.bezierCurveTo(600, 452, 424, 452, 376, 492); c.closePath(); c.fillStyle = '#fff6e2'; c.fill(); c.stroke();
-      c.lineWidth = 12; for (const x of [440, 488, 536, 584]) { c.beginPath(); c.moveTo(x, 408); c.lineTo(x, 462); c.stroke(); }
-    } else { // a big open smile
-      const mouth = () => { c.beginPath(); c.moveTo(398, 352); c.quadraticCurveTo(512, 398, 626, 352); c.bezierCurveTo(616, 520, 408, 520, 398, 352); c.closePath(); };
-      mouth(); c.fillStyle = '#7c1d2c'; c.fill();
-      c.save(); c.clip(); oval(512, 486, 70, 42, '#ff7f7a'); c.fillStyle = '#fffaf0'; c.beginPath(); c.moveTo(390, 340); c.lineTo(634, 340); c.lineTo(626, 372); c.quadraticCurveTo(512, 422, 398, 372); c.fill(); c.restore();
-      mouth(); c.stroke();
-    }
-  });
-}
-/** The airship: burning eyes and a mouth full of teeth. */
-const zepArt = () => picture(1024, 692, (c) => {
-  c.lineCap = c.lineJoin = 'round';
-  for (const s of [-1, 1]) {
-    c.save(); c.translate(512 + s * 220, 232); c.scale(s, 1);
-    const eye = () => { c.beginPath(); c.moveTo(-164, 34); c.quadraticCurveTo(-20, -44, 176, -150); c.bezierCurveTo(236, 40, 120, 176, -10, 158); c.bezierCurveTo(-100, 146, -146, 100, -164, 34); c.closePath(); };
-    eye(); c.lineWidth = 34; c.strokeStyle = '#120c18'; c.stroke();
-    const g = c.createLinearGradient(0, -110, 0, 160); g.addColorStop(0, '#ff8a1e'); g.addColorStop(0.55, '#ffd84a'); g.addColorStop(1, '#fff6c0'); c.fillStyle = g; c.fill();
-    c.save(); eye(); c.clip(); c.fillStyle = '#c3200f'; c.beginPath(); c.arc(-6, 52, 66, 0, 7); c.fill(); c.fillStyle = '#120c18'; c.beginPath(); c.ellipse(-6, 52, 24, 60, 0, 0, 7); c.fill(); c.fillStyle = '#fff'; c.beginPath(); c.arc(-34, 20, 17, 0, 7); c.fill(); c.restore();
+type Ctx = CanvasRenderingContext2D;
+/** Emblems on a 512 square, nose up. `ink` paints the current path, `cut` takes it away again. */
+const EMBLEMS: ((c: Ctx, ink: () => void, cut: () => void) => void)[] = (() => {
+  const both = (c: Ctx, f: () => void) => { for (const s of [-1, 1]) { c.save(); c.translate(256, 0); c.scale(s, 1); f(); c.restore(); } };
+  /** One feather from (x, y), turned by `a`; 0 points forward. */
+  const plume = (c: Ctx, x: number, y: number, a: number, len: number, w: number, ink: () => void) => { c.save(); c.translate(x, y); c.rotate(a); c.beginPath(); c.moveTo(-w * 0.32, 0); c.bezierCurveTo(-w * 0.6, -len * 0.5, -w * 0.55, -len * 0.86, w * 0.12, -len); c.bezierCurveTo(w * 0.62, -len * 0.8, w * 0.55, -len * 0.4, w * 0.32, 0); c.closePath(); ink(); c.restore(); };
+  const line = (c: Ctx, p: number[]) => { c.beginPath(); c.moveTo(p[0], p[1]); for (let i = 2; i < p.length; i += 2) c.lineTo(p[i], p[i + 1]); c.closePath(); };
+  const bolt = (c: Ctx) => line(c, [286, 40, 188, 282, 248, 282, 206, 474, 332, 216, 268, 216, 330, 40]);
+  return [
+    (c, ink) => { both(c, () => { for (let i = 0; i < 4; i++) plume(c, 62 - i * 4, 206 + i * 38, 1.28 + i * 0.13, 176 - i * 28, 40, ink); }); bolt(c); ink(); }, // winged bolt
+    (c, ink) => { both(c, () => { c.beginPath(); c.moveTo(0, 42); c.bezierCurveTo(26, 52, 32, 84, 36, 116); c.bezierCurveTo(118, 118, 196, 196, 214, 396); c.bezierCurveTo(168, 306, 112, 268, 48, 276); c.lineTo(30, 356); c.lineTo(78, 458); c.lineTo(34, 442); c.lineTo(0, 474); c.closePath(); ink(); }); }, // stooping falcon
+    (c, ink, cut) => { both(c, () => { plume(c, -112, 440, 0.6, 440, 104, ink); }); both(c, () => { c.lineWidth = 9; line(c, [-112, 440, 128, 96, 134, 100, -104, 446]); cut(); for (const t of [0.35, 0.52, 0.69]) { const x = -112 + 240 * t, y = 440 - 344 * t; line(c, [x, y, x + 58, y - 8, x + 56, y - 22]); cut(); } }); }, // crossed raven feathers
+    (c, ink) => { both(c, () => { for (let i = 0; i < 6; i++) plume(c, 34, 176 + i * 15, 0.72 + i * 0.36, 206 - i * 13, 44, ink); for (let i = 0; i < 3; i++) plume(c, 0, 330, 3.14 - i * 0.3, 140, 40, ink); }); c.beginPath(); c.ellipse(256, 250, 46, 118, 0, 0, 7); ink(); c.beginPath(); c.moveTo(232, 160); c.bezierCurveTo(214, 84, 250, 48, 292, 62); c.lineTo(338, 92); c.lineTo(290, 100); c.bezierCurveTo(280, 120, 284, 140, 284, 162); c.closePath(); ink(); }, // heraldic eagle
+    (c, ink, cut) => { c.beginPath(); c.moveTo(256, 44); c.bezierCurveTo(286, 142, 446, 200, 432, 306); c.bezierCurveTo(420, 384, 322, 392, 280, 332); c.quadraticCurveTo(284, 420, 336, 468); c.lineTo(176, 468); c.quadraticCurveTo(228, 420, 232, 332); c.bezierCurveTo(190, 392, 92, 384, 80, 306); c.bezierCurveTo(66, 200, 226, 142, 256, 44); ink(); line(c, [256, 164, 336, 268, 312, 292, 256, 218, 200, 292, 176, 268]); cut(); }, // spade
+    (c, ink) => { for (const [x, k] of [[132, 0.86], [256, 1], [380, 0.86]]) { c.beginPath(); c.moveTo(x + 44, 256 - 210 * k); c.bezierCurveTo(x + 46, 200, x + 10, 330, x - 52, 256 + 212 * k); c.bezierCurveTo(x - 44, 300, x - 26, 160, x + 44, 256 - 210 * k); ink(); } }, // hawk's claw marks
+    (c, ink, cut) => { line(c, [256, 34, 420, 256, 256, 478, 92, 256]); ink(); line(c, [256, 78, 388, 256, 256, 434, 124, 256]); cut(); line(c, [256, 112, 284, 222, 362, 256, 284, 290, 256, 400, 228, 290, 150, 256, 228, 222]); ink(); }, // four-point star in a lozenge
+    (c, ink) => { both(c, () => { c.beginPath(); c.moveTo(0, 62); c.bezierCurveTo(22, 70, 30, 96, 34, 124); c.bezierCurveTo(110, 116, 180, 156, 222, 250); c.bezierCurveTo(160, 206, 104, 200, 44, 226); c.bezierCurveTo(40, 280, 56, 340, 108, 468); c.bezierCurveTo(56, 420, 22, 372, 0, 322); c.closePath(); ink(); }); }, // swallow
+    (c, ink, cut) => { both(c, () => { for (let i = 0; i < 6; i++) plume(c, 46 + i * 3, 214 + i * 34, 1.12 + i * 0.17, 190 - i * 22, 40, ink); }); line(c, [256, 30, 292, 214, 372, 256, 292, 298, 256, 482, 220, 298, 140, 256, 220, 214]); ink(); c.beginPath(); c.arc(256, 256, 30, 0, 7); cut(); c.beginPath(); c.arc(256, 256, 16, 0, 7); ink(); }, // the airship's winged star
+  ];
+})();
+/** Squadron digits as strokes with cut corners, on a field 1 wide and 2 high. */
+const DIGIT: Record<number, number[][]> = {
+  2: [[0, 0.5, 0, 0.25, 0.25, 0, 0.75, 0, 1, 0.25, 1, 0.75, 0, 1.75, 0, 2, 1.05, 2]], 3: [[0, 0.4, 0, 0.25, 0.25, 0, 0.75, 0, 1, 0.25, 1, 0.75, 0.78, 0.98, 1, 1.2, 1, 1.75, 0.75, 2, 0.25, 2, 0, 1.75, 0, 1.6], [0.78, 0.98, 0.35, 0.98]], 4: [[0.75, 2.12, 0.75, 0, 0, 1.2, 0, 1.5, 1.15, 1.5]],
+  5: [[1, 0, 0, 0, 0, 0.85, 0.75, 0.85, 1, 1.1, 1, 1.75, 0.75, 2, 0.25, 2, 0, 1.75, 0, 1.6]], 6: [[1, 0.4, 1, 0.25, 0.75, 0, 0.25, 0, 0, 0.25, 0, 1.75, 0.25, 2, 0.75, 2, 1, 1.75, 1, 1.15, 0.75, 0.9, 0, 0.9]], 7: [[0, 0.3, 0, 0, 1, 0, 1, 0.3, 0.4, 1.2, 0.4, 2.12]],
+  8: [[0.25, 0, 0.75, 0, 1, 0.25, 1, 0.72, 0.75, 0.96, 1, 1.2, 1, 1.75, 0.75, 2, 0.25, 2, 0, 1.75, 0, 1.2, 0.25, 0.96, 0, 0.72, 0, 0.25, 0.25, 0, 0.5, 0], [0.25, 0.96, 0.75, 0.96]], 9: [[0, 1.6, 0, 1.75, 0.25, 2, 0.75, 2, 1, 1.75, 1, 0.25, 0.75, 0, 0.25, 0, 0, 0.25, 0, 0.85, 0.25, 1.1, 1, 1.1]],
+};
+/** Left half: the pilot's emblem. Right half: the number. Red is the shape, green also has its outline. */
+function markings(k: number, digit?: number) {
+  const t = picture(1024, 512, (c) => {
+    c.fillStyle = '#000'; c.fillRect(0, 0, 1024, 512); c.lineJoin = 'round';
+    c.save(); c.translate(26, 26); c.scale(0.9, 0.9);
+    EMBLEMS[k](c, () => { c.strokeStyle = '#0f0'; c.lineWidth = 18; c.stroke(); }, () => {});
+    EMBLEMS[k](c, () => { c.fillStyle = '#ff0'; c.fill(); }, () => { c.fillStyle = '#000'; c.fill(); });
     c.restore();
-  }
-  const mouth = () => { c.beginPath(); c.moveTo(130, 648); c.bezierCurveTo(250, 420, 774, 420, 894, 648); c.bezierCurveTo(760, 560, 264, 560, 130, 648); c.closePath(); };
-  mouth(); c.lineWidth = 30; c.strokeStyle = '#120c18'; c.stroke(); c.fillStyle = '#3c0c14'; c.fill();
-  c.save(); mouth(); c.clip(); c.fillStyle = '#fff6e0';
-  for (let i = 0; i < 11; i++) { const x = 150 + i * 72, y = 470 + ((x - 512) / 400) ** 2 * 170; c.beginPath(); c.moveTo(x - 36, y - 60); c.lineTo(x + 36, y - 60); c.lineTo(x, y + 62); c.fill(); c.beginPath(); c.moveTo(x, y + 150); c.lineTo(x + 72, y + 150); c.lineTo(x + 36, y + 52); c.fill(); }
-  c.restore();
-});
+    if (digit === undefined) return;
+    c.lineJoin = 'miter'; c.miterLimit = 3;
+    for (const [w, ink] of [[104, '#0f0'], [72, '#ff0']] as const) for (const p of DIGIT[digit]) { c.lineWidth = w; c.strokeStyle = ink; c.beginPath(); for (let i = 0; i < p.length; i += 2) c.lineTo(768 - 98 + p[i] * 196, 256 - 158 + p[i + 1] * 158); c.stroke(); }
+  });
+  t.colorSpace = THREE.NoColorSpace;
+  return t;
+}
 
 const propTexture = () => picture(512, 512, (c) => {
   c.translate(256, 256);
@@ -316,10 +328,29 @@ const propTexture = () => picture(512, 512, (c) => {
 let disc: THREE.MeshBasicMaterial | undefined;
 export const spinner = (r: number) => new THREE.Mesh(new THREE.PlaneGeometry(r * 2, r * 2), (disc ??= new THREE.MeshBasicMaterial({ map: propTexture(), transparent: true, side: THREE.DoubleSide, depthWrite: false })));
 
-const SEAT = [-0.7, 0.8];
+const NECK: V3 = [0, 5.75, 5]; // the head turns here
+/** The pilot's head: a leather flying helmet, goggles, a bit of face. */
+function headShape() {
+  const SKIN = '#d6a07c', STRAP = '#241a16', BRASS = '#b99a5c';
+  const skull = loft(smoothRows([[0.1, 1, 1.05, 0.18], [0.6, 1.2, 1.4, 0.14], [1.2, 1.5, 1.72, 0.05], [1.9, 1.64, 1.9, 0], [2.6, 1.48, 1.72, 0.05], [3.12, 1.02, 1.2, 0.1], [3.4, 0.46, 0.55, 0.1], [3.46, 0.02, 0.02, 0.1]], 18).map(([y, rx, rz, z]) => Array.from({ length: 28 }, (_, j) => { const a = (j / 28) * 6.28318; return [Math.cos(a) * rx, y, z + Math.sin(a) * rz] as const; })));
+  return model(
+    bit(skull, K.bot), bit(cyl(0.82, 0.95, 1.4, 16), K.matte, SKIN, [0, 0, 0.1]),
+    bit(orb(1, 18), K.matte, SKIN, [0, 1.25, -0.98], [0, 0, 0], [1.08, 1.2, 1]), bit(orb(1, 12), K.matte, SKIN, [0, 0.5, -1.2], [0, 0, 0], [0.62, 0.42, 0.62]), bit(orb(1, 10), K.matte, SKIN, [0, 1.15, -2], [0.25, 0, 0], [0.19, 0.36, 0.28]),
+    bit(new THREE.TorusGeometry(1.12, 0.15, 8, 26), K.matte, STRAP, [0, 1.28, -1.42], [0, 0, 0], [1, 1.12, 1]),
+    ...[-1, 1].flatMap((s) => [bit(new THREE.TorusGeometry(0.5, 0.14, 8, 18), K.metal, BRASS, [s * 0.6, 1.72, -1.92], [0, s * -0.3, 0]), bit(orb(0.5, 12), K.own, '#101c22', [s * 0.6, 1.72, -1.9], [0, s * -0.3, 0], [1, 1, 0.3]),
+      bit(orb(1, 14), K.matte, STRAP, [s * 1.46, 1.15, 0.05], [0, 0, s * 0.08], [0.3, 0.82, 0.72]), bit(orb(1, 10), K.metal, BRASS, [s * 1.74, 1.2, 0.05], [0, 0, 0], [0.1, 0.24, 0.24]), rod([s * 1.38, 0.55, -0.15], [s * 0.42, 0.06, -1.4], 0.1, K.matte, STRAP, 6)]),
+    bit(new THREE.TorusGeometry(1.64, 0.13, 8, 34), K.matte, STRAP, [0, 1.95, 0], [1.5, 0, 0], [1, 1.16, 1.9]), bit(rbox(0.62, 0.42, 0.16, 0.07), K.metal, BRASS, [0, 2.08, 1.98], [-0.1, 0, 0]));
+}
+/** A fluffy collar: a ring with an uneven surface. */
+function collar() {
+  const g = new THREE.TorusGeometry(1.32, 0.56, 10, 30), p = g.attributes.position;
+  for (let i = 0; i < p.count; i++) { const x = p.getX(i), y = p.getY(i), z = p.getZ(i), k = 1 + 0.045 * Math.sin(x * 9 + z * 7) * Math.sin(y * 9 - z * 5); p.setXYZ(i, x * k, y * k, z * (1 + (k - 1) * 3)); }
+  g.computeVertexNormals();
+  return g;
+}
 /** One shape for all planes; only the paint differs. */
 function planeShape() {
-  const STEEL = '#c9ced8', IRON = '#4a4d57', RUBBER = '#22232a', HIDE = '#5b3524', yUp = (x: number) => UP.y + Math.abs(x) * UP.rise, yLow = (x: number) => LOW.y + Math.abs(x) * LOW.rise;
+  const STEEL = '#c9ced8', IRON = '#4a4d57', RUBBER = '#22232a', HIDE = '#4a2c1e', JACKET = '#4d3020', yUp = (x: number) => UP.y + Math.abs(x) * UP.rise, yLow = (x: number) => LOW.y + Math.abs(x) * LOW.rise;
   const hull = smoothRows([[-6.4, 3.7, 3.7, 1], [-3, 4.1, 4.05, 1], [1, 3.95, 4, 1.05], [5, 3.3, 3.55, 1.2], [9, 2.25, 2.7, 1.5], [13, 1.15, 1.7, 1.95], [15.7, 0.34, 0.7, 2.3], [16.2, 0.02, 0.04, 2.35]], 24);
   const body = loft(hull.map(([z, rx, ry, y]) => Array.from({ length: 32 }, (_, j) => { const a = (j / 32) * 6.28318, e = (v: number) => Math.sign(v) * Math.abs(v) ** 0.88; return [e(Math.cos(a)) * rx, y + e(Math.sin(a)) * ry, z] as const; })));
   const fin = loft(smoothRows([[1.6, 9, 15.4, 1], [3.4, 9.9, 16.2, 0.95], [5.4, 11.1, 16.9, 0.85], [7.2, 12.2, 17, 0.7], [8.4, 13.2, 16.7, 0.45], [8.95, 14.3, 15.9, 0.12], [9, 15, 15.2, 0.02]], 16).map(([y, a, b, t]) => section(a, b, Math.max(0.02, t)).map(([z, x]) => [x - 0.12 * t, y, z] as const)));
@@ -351,51 +382,48 @@ function planeShape() {
     bit(orb(2.4, 20), K.matte, '#120f16', [0, 4.3, 4.7], [0.06, 0, 0], [1, 0.42, 1.3]), bit(new THREE.TorusGeometry(2.45, 0.42, 8, 26), K.matte, HIDE, [0, 4.68, 4.7], [1.64, 0, 0], [1, 1.28, 1]),
     bit(orb(1, 18), K.body, '#fff', [0, 4.2, 9.6], [-0.09, 0, 0], [1.35, 1.35, 3.7]),
     bit(new THREE.TorusGeometry(2.3, 0.14, 8, 22, Math.PI), K.metal, STEEL, [0, 4.7, 0.9], [0.35, 0, 0], [1, 1.05, 1]),
-    // The pilot, a little robot in a leather jacket. It sits low, so the face on the wing stays in view.
-    ...[bit(orb(2.1, 18), K.matte, HIDE, [0, 4.9, 4.4], [0, 0, 0], [1.08, 0.8, 0.9]), bit(new THREE.TorusGeometry(1.35, 0.62, 10, 22), K.scarf, '#fff', [0, 6.1, 4.5], [1.5, 0, 0]),
-    bit(new RoundedBoxGeometry(4.9, 4.1, 4.5, 3, 1.35), K.bot, '#fff', [0, 8.3, 4.5]), bit(new RoundedBoxGeometry(5.12, 0.85, 4.72, 2, 0.4), K.matte, '#3b2219', [0, 8.6, 4.5]), bit(rbox(1.5, 1.3, 0.4, 0.2), K.metal, '#e0b860', [0, 8.6, 6.8]),
-    bit(rbox(2.3, 0.28, 0.3, 0.1), K.matte, '#2a2730', [0, 7.55, 6.72]), bit(rbox(2.3, 0.28, 0.3, 0.1), K.matte, '#2a2730', [0, 7.05, 6.62]),
-    bit(rbox(4.1, 1.9, 0.7, 0.5), K.matte, '#17141c', [0, 8.5, 2.35]), ...[-1, 1].map((s) => bit(new THREE.TorusGeometry(0.86, 0.24, 8, 20), K.metal, '#e0b860', [s * 1, 8.5, 1.95])),
-    ...[-1, 1].flatMap((s) => [bit(cyl(1.35, 1.35, 0.75, 22), K.metal, STEEL, [s * 2.65, 8.2, 4.5], [0, 0, 1.57]), bit(orb(1.05, 16), K.main, '#fff', [s * 3, 8.2, 4.5], [0, 0, 0], [0.5, 1, 1])]),
-    bit(cyl(0.5, 0.75, 0.5, 14), K.metal, STEEL, [1.2, 10.4, 4.5], [0, 0, -0.2]), rod([1.2, 10.5, 4.5], [1.7, 12, 4.7], 0.15, K.metal, STEEL, 8)].map((g) => g.translate(0, SEAT[0], SEAT[1])),
+    // The pilot's shoulders in a leather jacket with a fur collar, arms on the stick.
+    bit(orb(1, 20), K.matte, JACKET, [0, 4.6, 5.1], [0, 0, 0], [2.3, 1.45, 1.35]), bit(collar(), K.matte, '#a88a62', [0, 5.6, 5.1], [1.45, 0, 0], [1, 1, 0.9]), bit(new THREE.TorusGeometry(1, 0.26, 8, 20), K.scarf, '#fff', [0, 6, 5.1], [1.5, 0, 0]),
+    ...[-1, 1].flatMap((s) => [bit(orb(1, 12), K.matte, JACKET, [s * 1.75, 4.75, 5], [0, 0, 0], [0.9, 0.95, 1]), rod([s * 2, 4.6, 4.8], [s * 1.5, 4.2, 2.6], 0.55, K.matte, JACKET, 10)]),
   ];
   return model(...parts);
 }
 const once = <T>(make: () => T) => { let v: T | undefined; return () => (v ??= make()); };
 const lit = (hex: string, k: number): Paint => () => lin(hex).multiplyScalar(k);
 const shape = once(planeShape);
-const bulbs = once(() => model(part(orb(0.82, 14), (p) => lin(p.y > 0.35 ? '#ff8a5a' : '#ff2a1c').multiplyScalar(p.y > 0.35 ? 3 : 2.2), [1.75, 12.3 + SEAT[0], 4.75 + SEAT[1]]), ...[-1, 1].flatMap((s) => [part(orb(0.6, 10), lit('#8ff0ff', 3), [s, 8.5 + SEAT[0], 1.95 + SEAT[1]]), part(orb(0.5, 12), lit(s < 0 ? '#ff4a3a' : '#5dff8a', 4), [s * 17.9, UP.y + 0.75, -3.8])])));
-const faces = [once(() => faceArt(false)), once(() => faceArt(true))];
+const bulbs = once(() => model(part(orb(0.3, 10), lit('#fff1d0', 3), [0, 2.35, 16.2]), ...[-1, 1].map((s) => part(orb(0.42, 12), lit(s < 0 ? '#ff4a3a' : '#5dff8a', 3.2), [s * 17.9, UP.y + 0.7, -3.8]))));
+const headOnce = once(headShape);
 const screen = once(() => new THREE.CylinderGeometry(2.2, 2.9, 2.6, 24, 1, true, Math.PI * 0.52, Math.PI * 0.96).rotateX(0.62).translate(0, 5.7, 1.5));
 const glassy = once(() => dress(new THREE.MeshPhysicalMaterial({ color: '#cfeaff', roughness: 0.05, transparent: true, opacity: 0.3, side: THREE.DoubleSide, depthWrite: false, envMapIntensity: 1.1 }), { key: 'glass', clouds: false }));
 
 export interface Craft {
-  root: THREE.Group; tilt: THREE.Group; prop: THREE.Object3D; paint: THREE.MeshPhysicalMaterial; scarf: THREE.Mesh; lamps: THREE.MeshBasicMaterial;
-  /** Shows a fresh hit (0-1), the shield (0-1) and how much health is left (0-100). */
+  root: THREE.Group; tilt: THREE.Group; prop: THREE.Object3D; head: THREE.Object3D; paint: THREE.MeshPhysicalMaterial; scarf: THREE.Mesh; lamps: THREE.MeshBasicMaterial;
+  /** Call every frame before `paint.emissive` takes the light of explosions. Shows a fresh hit (0-1), the shield (0-1) and how much health is left (0-100). */
   mood(hit: number, shield: number, hp: number): void;
 }
 export function craft(i: number): Craft {
-  const k = i % COATS.length, l = COATS[k], root = new THREE.Group(), tilt = new THREE.Group(), cloth = SCARF[k];
-  const { mat: paint, fx } = lacquer(k, l.main, l.light, l.dark, i ? '#cdd4e0' : '#ffb52e', cloth, faces[+(i > 0)]());
+  const k = i % COATS.length, l = COATS[k], root = new THREE.Group(), tilt = new THREE.Group(), cloth = l.light;
+  const { mat: paint, fx } = lacquer(k, l.main, l.light, l.dark, i ? '#4a3024' : '#a8683a', cloth, markings(k, NUMBER[k]));
   const ship = new THREE.Mesh(shape(), paint);
   ship.castShadow = ship.receiveShadow = true;
+  const head = new THREE.Mesh(headOnce(), paint); head.position.set(...NECK); head.castShadow = head.receiveShadow = true;
   const lamps = new THREE.MeshBasicMaterial({ vertexColors: true }), glow = new THREE.Mesh(bulbs(), lamps), glass = new THREE.Mesh(screen(), glassy());
   const prop = spinner(9.6); prop.position.set(0, 1, -11.4);
-  const map = picture(64, 256, (c) => { c.fillStyle = cloth; c.fillRect(0, 0, 64, 256); c.fillStyle = i ? l.light : '#e8392a'; for (const y of [206, 234]) c.fillRect(0, y, 64, 16); c.fillStyle = 'rgba(0,0,0,.07)'; for (let y = 0; y < 256; y += 6) c.fillRect(0, y, 64, 2); });
+  const map = picture(64, 256, (c) => { c.fillStyle = cloth; c.fillRect(0, 0, 64, 256); c.fillStyle = l.main; for (const y of [206, 234]) c.fillRect(0, y, 64, 16); c.fillStyle = 'rgba(0,0,0,.07)'; for (let y = 0; y < 256; y += 6) c.fillRect(0, y, 64, 2); });
   const scarf = new THREE.Mesh(new THREE.PlaneGeometry(2, 13, 2, 14).rotateX(-Math.PI / 2).translate(0, 0, 6.5), dress(new THREE.MeshStandardMaterial({ map, color: new THREE.Color(0.6, 0.6, 0.6), roughness: 0.85, side: THREE.DoubleSide }), { key: 'scarf', clouds: false }));
-  scarf.position.set(0, 5.5, 6.4); scarf.castShadow = true; scarf.frustumCulled = false;
+  scarf.position.set(0, 5.85, 6.1); scarf.castShadow = true; scarf.frustumCulled = false;
   tilt.rotation.order = 'YXZ';
-  tilt.add(ship, glow, glass, prop, scarf);
+  tilt.add(ship, head, glow, glass, prop, scarf);
   root.add(tilt);
-  return { root, tilt, prop, paint, scarf, lamps, mood: (hit, guard, hp) => { fx.set(hit, guard, Math.min(1, Math.max(0, 1 - hp / 90))); } };
+  return { root, tilt, prop, head, paint, scarf, lamps, mood: (hit, guard, hp) => { paint.emissive.setScalar(0); fx.set(hit, guard, Math.min(1, Math.max(0, 1 - hp / 90))); } };
 }
 /** The scarf is a strip of cloth in the wind. */
 export function wave(scarf: THREE.Mesh, time: number, bend: number) {
   const p = scarf.geometry.attributes.position;
   for (let i = 0; i < p.count; i++) {
     const z = p.getZ(i), k = z / 13, side = (i % 3) - 1;
-    p.setX(i, side * (0.8 + k * 0.5) + Math.sin(time * 9 - z * 0.55) * k * 1.6 + bend * k * k * 6);
-    p.setY(i, Math.sin(time * 13 - z * 0.75 + side * 0.6) * k * 1.5 + side * Math.sin(time * 7 - z * 0.4) * k * 0.6 + k * 1.5);
+    p.setX(i, side * (0.38 + k * 0.24) + Math.sin(time * 9 - z * 0.55) * k * 1.2 + bend * k * k * 6);
+    p.setY(i, Math.sin(time * 13 - z * 0.75 + side * 0.6) * k * 1.5 + side * Math.sin(time * 7 - z * 0.4) * k * 0.35 + k * 0.9);
   }
   p.needsUpdate = true;
   scarf.geometry.computeVertexNormals();
@@ -403,7 +431,7 @@ export function wave(scarf: THREE.Mesh, time: number, bend: number) {
 
 export function airship() {
   const root = new THREE.Group(), hx = ZEP.half + 4, GOLD = '#e3b04f';
-  const { mat: paint, fx } = lacquer(-1, '#b8242c', '#f7e6c8', '#2a1c2c', '#ffffff', GOLD, zepArt());
+  const { mat: paint, fx } = lacquer(-1, '#b8242c', '#f7e6c8', '#2a1c2c', '#ffffff', GOLD, markings(8));
   const N = 96, rows = smoothRows([[-hx, 0.05], [-hx * 0.97, 4], [-hx * 0.86, 8.6], [-hx * 0.55, 14.6], [-hx * 0.1, 18.6], [hx * 0.25, 18.9], [hx * 0.62, 15.6], [hx * 0.9, 8], [hx * 0.98, 3.4], [hx, 0.05]], 44);
   // Cloth stretched over ribs: a shallow valley at each seam.
   const hull = loft(rows.map(([z, r]) => Array.from({ length: N }, (_, j) => { const a = (j / N) * 6.28318, q = Math.max(0.02, r) * (0.972 + 0.028 * Math.abs(Math.cos(a * 6)) ** 0.7); return [Math.sin(a) * q, Math.cos(a) * q, z] as const; })));
