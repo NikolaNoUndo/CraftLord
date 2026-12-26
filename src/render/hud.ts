@@ -98,7 +98,7 @@ export class Hud {
     const boost = me.boostLeft > 0 ? me.boostLeft / tune.boostTime : 1 - me.boostWait / tune.boostDelay;
     this.text('BOOST', 8, y - 14, DIM); this.bar(56, y - 12, 10, boost, me.boostLeft > 0 ? '#eafcff' : boost >= 1 ? '#6fc0cf' : '#47707c');
     this.text('TOP', 8, y, DIM); this.bar(56, y + 2, 4, 1 - me.fireWait / tune.fireDelay, '#e8b84f');
-    if (me.drifting && me.alive) this.text('DRIFT', W / 2, H - 22, Math.abs(me.slip) > 40 ? '#ffc857' : DIM, 0.5);
+    if (me.drifting && me.alive) this.text('DRIFT', W / 2, H - 22, Math.abs(me.slip) > 80 ? '#ffc857' : DIM, 0.5);
 
     // Score table.
     [...sim.planes].sort((a, b) => b.kills - a.kills || a.deaths - b.deaths).forEach((p, i) => {

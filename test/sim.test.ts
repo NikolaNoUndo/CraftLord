@@ -13,23 +13,32 @@ const speed = (p: { vx: number; vy: number }) => Math.hypot(p.vx, p.vy);
 const slideAngle = (p: { vx: number; vy: number; h: number }) => Math.abs(wrap(Math.atan2(p.vx, -p.vy) - p.h));
 
 test('W speeds up, S slows down', () => {
-  const a = solo(); a.p.input.thrust = 1; a.run(3);
+  const a = solo(); a.p.input.thrust = 1; a.run(6);
   expect(speed(a.p)).toBeCloseTo(tune.fast, 0);
-  a.p.input.thrust = -1; a.run(4);
+  a.p.input.thrust = -1; a.run(6);
   expect(speed(a.p)).toBeCloseTo(tune.slow, 0);
 });
 
-test('drift slides clearly more than a normal turn', () => {
-  const a = solo(); a.p.input.turn = 1; a.run(0.8);
-  const b = solo(); b.p.input.turn = 1; b.p.input.drift = true; b.run(0.8);
-  expect(slideAngle(b.p)).toBeGreaterThan(slideAngle(a.p) * 2);
-  b.p.input.turn = 0; b.p.input.drift = false; b.run(1);
-  expect(slideAngle(b.p)).toBeLessThan(0.05);
+test('normal turning is slow, drift is a wide arc with the nose turned in', () => {
+  const a = solo(); a.p.input.turn = 1; a.run(1);
+  expect(a.p.h).toBeLessThan(1.3); // under 75 degrees in the first second
+  const b = solo(); b.p.input.turn = 1; b.p.input.drift = true; b.run(1.2);
+  const radius = (o: typeof a) => {
+    const d0 = Math.atan2(o.p.vx, -o.p.vy); o.run(0.5);
+    return (speed(o.p) * 0.5) / Math.abs(wrap(Math.atan2(o.p.vx, -o.p.vy) - d0));
+  };
+  const rn = radius(a), rd = radius(b);
+  console.log('radius normal', rn | 0, 'drift', rd | 0);
+  expect(rd).toBeGreaterThan(rn * 1.4);
+  expect(slideAngle(b.p)).toBeGreaterThan(0.8);
+  expect(speed(b.p)).toBeGreaterThan(tune.cruise * 0.9);
+  b.p.input.turn = 0; b.p.input.drift = false; b.run(1.2);
+  expect(slideAngle(b.p)).toBeLessThan(0.06);
 });
 
 test('boost fires once, then must wait', () => {
   const { s, p, run } = solo(); p.input.boost = true;
-  run(0.6); expect(speed(p)).toBeGreaterThan(tune.fast * 1.6);
+  run(0.5); expect(speed(p)).toBeGreaterThan(tune.fast * 1.6);
   run(tune.boostTime + tune.boostDelay - 0.7);
   expect(s.events.filter((e) => e.type === 'boost')).toHaveLength(1);
   run(0.3);
@@ -56,7 +65,7 @@ test('nobody escapes the map, even at full boost', () => {
   const a = solo(); a.p.input.boost = true; a.p.input.thrust = 1;
   let far = 0;
   for (let i = 0; i < 60 * 60; i++) { a.s.step(); far = Math.max(far, -a.p.x, -a.p.y, a.p.x - WORLD, a.p.y - WORLD); }
-  expect(far).toBeLessThan(260);
+  expect(far).toBeLessThan(420);
 });
 
 test('bots fight: kills happen, everything stays finite, same seed = same match', () => {

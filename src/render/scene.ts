@@ -2,14 +2,14 @@ import * as THREE from 'three';
 import { MAX_HP, WORLD } from '../sim/config';
 import { type Plane, type Sim, wrap } from '../sim/sim';
 import { buildCliff, buildMap } from './map';
-import { type Atlas, type Glyph, LIVERIES, PLANE_H, PLANE_W, buildAtlas, planeLayers } from './sprites';
+import { type Atlas, type Glyph, LIVERIES, PLANE_H, PLANE_W, BLADE_FRAMES, buildAtlas, planeLayers, smoothUp } from './sprites';
 
 // Colours are used exactly as drawn, with no conversion. Must come before any Color.
 THREE.ColorManagement.enabled = false;
 
 export const ALT = 46; // flying height
 const HAZE = new THREE.Color('#27343a');
-const TILT = 0.72; //     0 = props stand straight up, 1 = face the camera fully
+const FOV = 22; //        a long lens: depth without stretching the pixels
 
 const pixelTexture = (c: HTMLCanvasElement) => {
   const t = new THREE.CanvasTexture(c);
@@ -18,10 +18,10 @@ const pixelTexture = (c: HTMLCanvasElement) => {
   return t;
 };
 
-// Shared by everything on the ground: drifting cloud shadows and distance haze,
-// both dithered so they look drawn in pixels instead of smoothly blended.
+// Shared by everything on the ground: drifting cloud shadows (dithered edge)
+// and a light haze in the distance.
 const GLSL = /* glsl */ `
-  uniform float time; uniform vec3 haze;
+  uniform float time,base; uniform vec3 haze;
   float bayer(vec2 p){ ivec2 q=ivec2(mod(p,4.)); int i=q.x+q.y*4;
     float m[16]=float[16](0.,8.,2.,10.,12.,4.,14.,6.,3.,11.,1.,9.,15.,7.,13.,5.); return (m[i]+.5)/16.; }
   float h21(vec2 p){ p=fract(p*vec2(.1031,.1030)); p+=dot(p,p.yx+33.33); return fract((p.x+p.y)*p.x); }
@@ -31,8 +31,7 @@ const GLSL = /* glsl */ `
     vec2 p=floor(w/3.)*3.; float b=bayer(gl_FragCoord.xy);
     float s=vn(p/170.+time*vec2(.05,.03))*.65+vn(p/55.+time*vec2(.05,.03))*.35;
     if(s>.56+b*.06) c*=vec3(.70,.76,.86);
-    float f=smoothstep(330.,980.,dist)*.92;
-    return f>b ? mix(c,haze,.62) : mix(c,haze,f*.35);
+    return mix(c,haze,smoothstep(base+30.,base+330.,dist)*.55);
   }`;
 
 interface Particle { x: number; y: number; z: number; vx: number; vy: number; vz: number; life: number; max: number; size: number; glyphs: Glyph[]; colors: THREE.Color[] }
@@ -48,15 +47,15 @@ export class GameScene {
   readonly canvas: HTMLCanvasElement;
   private gl: THREE.WebGLRenderer;
   private scene = new THREE.Scene();
-  camera = new THREE.PerspectiveCamera(46, 1, 10, 4000);
-  private uniforms = { time: { value: 0 }, haze: { value: HAZE }, right: { value: new THREE.Vector3(1, 0, 0) }, up: { value: new THREE.Vector3(0, 1, 0) } };
+  camera = new THREE.PerspectiveCamera(FOV, 1, 50, 4000);
+  private uniforms = { time: { value: 0 }, haze: { value: HAZE }, base: { value: 700 }, res: { value: new THREE.Vector2(1, 1) } };
   private atlas: Atlas;
   private atlasTex: THREE.Texture;
   private planes: PlaneView[] = [];
   private bullets: THREE.InstancedMesh;
   private parts: Particle[] = [];
   private fx!: { mesh: THREE.Mesh; pos: THREE.InstancedBufferAttribute; uv: THREE.InstancedBufferAttribute; col: THREE.InstancedBufferAttribute };
-  private blades: THREE.Mesh;
+  private blades: THREE.InstancedBufferAttribute;
   private yaw = 0;
   private focus = new THREE.Vector3(WORLD / 2, 0, WORLD / 2);
   private shake = 0;
@@ -74,11 +73,11 @@ export class GameScene {
 
     const map = buildMap();
     this.addGround(map.canvas);
-    this.addSprites(map.props.map((p) => ({ ...p, z: 0, scale: 1, tint: [1, 1, 1] as const, sway: /tree|pine|rust|bush/.test(p.kind) ? 1 : 0 })), 1);
+    this.addSprites(map.props.map((p) => ({ ...p, sway: /tree|pine|rust/.test(p.kind) ? 1 : 0 })), true);
     this.addClouds();
-    this.blades = this.addBlades(map.mill);
+    this.blades = this.addSprites([{ kind: 'blades0', x: map.mill.x, y: map.mill.y + 1, lift: 7 }], true);
 
-    const g = new THREE.BoxGeometry(1.6, 1.6, 9);
+    const g = new THREE.BoxGeometry(2, 2, 11);
     this.bullets = new THREE.InstancedMesh(g, new THREE.MeshBasicMaterial({ color: '#ffe27a' }), 200);
     this.bullets.frustumCulled = false;
     this.scene.add(this.bullets);
@@ -96,7 +95,11 @@ export class GameScene {
   }
 
   private addGround(c: HTMLCanvasElement) {
-    const top = new THREE.Mesh(new THREE.PlaneGeometry(WORLD, WORLD), this.groundMaterial(pixelTexture(c)));
+    const tex = pixelTexture(c);
+    tex.minFilter = THREE.LinearMipmapLinearFilter; // no flicker where the map is squeezed
+    tex.generateMipmaps = true;
+    tex.anisotropy = 8;
+    const top = new THREE.Mesh(new THREE.PlaneGeometry(WORLD, WORLD), this.groundMaterial(tex));
     top.rotation.x = -Math.PI / 2;
     top.position.set(WORLD / 2, 0, WORLD / 2);
     this.scene.add(top);
@@ -128,63 +131,53 @@ export class GameScene {
     this.scene.add(mist);
   }
 
-  /** Thousands of standing sprites in a single draw call. */
-  private addSprites(list: { kind: string; x: number; y: number; z: number; scale: number; tint: readonly [number, number, number]; sway: number }[], weather: 0 | 1) {
+  /**
+   * Thousands of standing sprites in a single draw call. Each one is snapped to
+   * the screen's pixel grid and drawn 1:1, so every pixel has the same size and
+   * hand-drawn art shows up exactly as it was drawn.
+   */
+  private addSprites(list: { kind: string; x: number; y: number; z?: number; sway?: number; lift?: number }[], weather: boolean) {
     const geo = new THREE.InstancedBufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute([-0.5, 0, 0, 0.5, 0, 0, 0.5, 1, 0, -0.5, 1, 0], 3));
+    geo.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0], 3));
     geo.setIndex([0, 1, 2, 0, 2, 3]);
-    const pos: number[] = [], size: number[] = [], uvr: number[] = [], tint: number[] = [];
+    const pos: number[] = [], size: number[] = [], uvr: number[] = [];
     for (const s of list) {
       const a = this.atlas.at[s.kind];
-      pos.push(s.x, s.z, s.y);
-      size.push(a.w * s.scale, a.h * s.scale, s.sway);
+      pos.push(s.x, s.z ?? 0, s.y);
+      size.push(a.w, a.h, s.sway ?? 0, s.lift ?? 0);
       uvr.push(a.u, a.v, a.du, a.dv);
-      tint.push(...s.tint);
     }
-    const inst = (n: string, v: number[], k: number) => geo.setAttribute(n, new THREE.InstancedBufferAttribute(new Float32Array(v), k));
-    inst('at', pos, 3); inst('size', size, 3); inst('uvr', uvr, 4); inst('tint', tint, 3);
+    const inst = (n: string, v: number[], k: number) => {
+      const a = new THREE.InstancedBufferAttribute(new Float32Array(v), k);
+      geo.setAttribute(n, a);
+      return a;
+    };
+    inst('at', pos, 3); inst('size', size, 4);
+    const uv = inst('uvr', uvr, 4);
     geo.instanceCount = list.length;
-    const mat = new THREE.ShaderMaterial({
+    const m = new THREE.Mesh(geo, new THREE.ShaderMaterial({
       uniforms: { ...this.uniforms, map: { value: this.atlasTex } },
-      vertexShader: `uniform vec3 right,up; uniform float time; attribute vec3 at,size,tint; attribute vec4 uvr;
-        varying vec2 vUv; varying vec3 w,tn;
-        void main(){ vUv=uvr.xy+uvr.zw*vec2(position.x+.5,position.y); tn=tint;
-          float sw=floor(sin(time*1.6+at.x*.05+at.z*.03)*1.5+.5)*.5*size.z*position.y;
-          vec3 p=at+right*(position.x*size.x+sw)+up*position.y*size.y; w=vec3(p.x,p.y,at.z);
-          gl_Position=projectionMatrix*viewMatrix*vec4(p,1.); }`,
-      fragmentShader: `${GLSL} uniform sampler2D map; varying vec2 vUv; varying vec3 w,tn;
-        void main(){ vec4 c=texture2D(map,vUv); if(c.a<.5)discard; c.rgb*=tn;
+      vertexShader: `uniform vec2 res; uniform float time; attribute vec3 at; attribute vec4 size,uvr; varying vec2 vUv; varying vec3 w;
+        void main(){ vUv=uvr.xy+uvr.zw*position.xy; w=at;
+          vec4 c=projectionMatrix*viewMatrix*vec4(at,1.); vec2 px=(c.xy/c.w*.5+.5)*res;
+          float sw=floor(sin(time*1.6+at.x*.05+at.z*.03)*.8+.5)*size.z*position.y;
+          px=floor(px-vec2(size.x*.5,0.)+.5)+position.xy*size.xy+vec2(sw,size.w);
+          gl_Position=vec4((px/res*2.-1.)*c.w,c.zw); }`,
+      fragmentShader: `${GLSL} uniform sampler2D map; varying vec2 vUv; varying vec3 w;
+        void main(){ vec4 c=texture2D(map,vUv); if(c.a<.5)discard;
           ${weather ? 'c.rgb=weather(c.rgb,w.xz,distance(w,cameraPosition));' : ''} gl_FragColor=vec4(c.rgb,1.); }`,
-    });
-    const m = new THREE.Mesh(geo, mat);
+    }));
     m.frustumCulled = false;
     this.scene.add(m);
-    return m;
+    return uv;
   }
 
-  /** Clouds typed out of text-mode shade characters, between plane and ground. */
+  /** Clouds float between the planes and the ground. */
   private addClouds() {
-    const list: Parameters<GameScene['addSprites']>[0] = [];
-    for (let k = 0; k < 15; k++) {
-      const cx = ((k * 0.618) % 1) * WORLD, cy = ((k * 0.381 + 0.13) % 1) * WORLD, w = 3 + (k % 3), h = 1 + (k % 2);
-      for (let j = -h; j <= h; j++) for (let i = -w; i <= w; i++) {
-        const q = (i * i) / (w * w) + (j * j) / (h * h) + ((i * 7 + j * 13 + k * 5) & 3) * 0.1;
-        if (q > 1.2) continue;
-        const t = 0.7 + (j < 0 ? 0.1 : 0);
-        list.push({ kind: q < 0.4 ? 'g_mid' : 'g_light', x: cx + i * 16, y: cy + j * 16, z: 22, scale: 2, tint: [t * 0.93, t, t], sway: 0 });
-      }
-    }
-    this.addSprites(list, 0);
-  }
-
-  private addBlades(at: { x: number; y: number }) {
-    const a = this.atlas.at.blades;
-    const geo = new THREE.PlaneGeometry(a.w, a.h), uv = geo.attributes.uv;
-    for (let i = 0; i < uv.count; i++) uv.setXY(i, a.u + uv.getX(i) * a.du, a.v + uv.getY(i) * a.dv);
-    const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: this.atlasTex, alphaTest: 0.5, side: THREE.DoubleSide }));
-    m.position.set(at.x, 25, at.y);
-    this.scene.add(m);
-    return m;
+    const n = 26;
+    this.addSprites(Array.from({ length: n }, (_, k) => ({
+      kind: 'cloud' + (k % 4), x: ((k * 0.618) % 1) * WORLD, y: ((k + 0.5) / n) * WORLD, z: 26,
+    })), false);
   }
 
   private makeFx() {
@@ -201,8 +194,9 @@ export class GameScene {
     geo.instanceCount = 0;
     const mesh = new THREE.Mesh(geo, new THREE.ShaderMaterial({
       uniforms: { ...this.uniforms, map: { value: this.atlasTex } },
-      vertexShader: `uniform vec3 right; attribute vec4 at,uvr; attribute vec3 tint; varying vec2 vUv; varying vec3 tn;
-        void main(){ vUv=uvr.xy+uvr.zw*(position.xy+.5); tn=tint; vec4 v=viewMatrix*vec4(at.xyz,1.); v.xy+=position.xy*at.w; gl_Position=projectionMatrix*v; }`,
+      vertexShader: `uniform vec2 res; attribute vec4 at,uvr; attribute vec3 tint; varying vec2 vUv; varying vec3 tn;
+        void main(){ vUv=uvr.xy+uvr.zw*(position.xy+.5)*at.w/8.; tn=tint; vec4 c=projectionMatrix*viewMatrix*vec4(at.xyz,1.);
+          vec2 px=floor((c.xy/c.w*.5+.5)*res-at.w*.5+.5)+(position.xy+.5)*at.w; gl_Position=vec4((px/res*2.-1.)*c.w,c.zw); }`,
       fragmentShader: `uniform sampler2D map; varying vec2 vUv; varying vec3 tn; void main(){ if(texture2D(map,vUv).a<.5)discard; gl_FragColor=vec4(tn,1.); }`,
     }));
     mesh.frustumCulled = false;
@@ -222,7 +216,7 @@ export class GameScene {
     const heights = [[-1.2], [-0.4, 0.3], [1, 1.7], [2.4], [3.2, 4, 4.8], [5.6, 6.2]];
     layers.forEach((c, k) => {
       const mat = new THREE.ShaderMaterial({
-        uniforms: { map: { value: pixelTexture(c) }, flash: { value: 0 } }, side: THREE.DoubleSide,
+        uniforms: { map: { value: pixelTexture(smoothUp(c)) }, flash: { value: 0 } }, side: THREE.DoubleSide,
         vertexShader: `varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }`,
         fragmentShader: `uniform sampler2D map; uniform float flash; varying vec2 vUv; void main(){ vec4 c=texture2D(map,vUv); if(c.a<.5)discard; gl_FragColor=vec4(mix(c.rgb,vec3(1.),flash),1.); }`,
       });
@@ -242,7 +236,7 @@ export class GameScene {
     const cx = sil.getContext('2d')!;
     for (const l of layers) cx.drawImage(l, 0, 0);
     const shadow = new THREE.Mesh(geo, new THREE.ShaderMaterial({
-      uniforms: { map: { value: pixelTexture(sil) } }, transparent: true, depthTest: false,
+      uniforms: { map: { value: pixelTexture(smoothUp(sil)) } }, transparent: true, depthTest: false,
       vertexShader: `varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }`,
       fragmentShader: `uniform sampler2D map; varying vec2 vUv; void main(){ if(texture2D(map,vUv).a<.5)discard; gl_FragColor=vec4(.03,.06,.07,.42); }`,
     }));
@@ -265,28 +259,35 @@ export class GameScene {
   private emit(p: Partial<Particle> & { x: number; y: number }) {
     if (this.parts.length >= MAXP) this.parts.shift();
     const max = p.max ?? 0.5;
-    this.parts.push({ z: ALT, vx: 0, vy: 0, vz: 0, size: 5, glyphs: ['full', 'dark', 'mid', 'light'], colors: SMOKE, ...p, max, life: max });
+    this.parts.push({ z: ALT, vx: 0, vy: 0, vz: 0, size: 6, glyphs: ['full', 'dark', 'mid', 'light'], colors: SMOKE, ...p, max, life: max });
   }
   burst(x: number, y: number, big: boolean) {
-    const n = big ? 46 : 7;
+    const n = big ? 70 : 8;
     for (let i = 0; i < n; i++) {
       const a = Math.random() * 6.283, s = Math.random() * (big ? 95 : 70);
-      this.emit({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, vz: (Math.random() - 0.3) * 40, max: 0.25 + Math.random() * (big ? 0.8 : 0.2), size: big ? 5 + Math.random() * 6 : 4,
+      this.emit({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, vz: (Math.random() - 0.3) * 40, max: 0.25 + Math.random() * (big ? 0.8 : 0.2), size: big ? 5 + Math.floor(Math.random() * 4) : 8,
         glyphs: big ? ['full', 'full', 'dark', 'mid', 'light'] : ['star', 'plus', 'dot'], colors: big ? FIRE : SPARK });
     }
   }
-  muzzle(x: number, y: number) { this.emit({ x, y, max: 0.07, size: 6, glyphs: ['star', 'plus'], colors: SPARK }); }
+  muzzle(x: number, y: number) { this.emit({ x, y, max: 0.07, size: 8, glyphs: ['star', 'plus'], colors: SPARK }); }
   flash(id: number) { if (this.planes[id]) this.planes[id].flash = 1; }
   kick(v: number) { this.shake = Math.min(7, this.shake + v); }
 
   // ---- drawing ------------------------------------------------------------
-  resize(w: number, h: number) {
-    this.pixel = Math.max(1, Math.round(h / 290));
+  /**
+   * One game pixel is always a whole number of physical screen pixels, also when
+   * the system scales the display to 125% or 150%. Otherwise some pixels would
+   * come out wider than others.
+   */
+  resize(cssW: number, cssH: number, dpr: number) {
+    const w = Math.round(cssW * dpr), h = Math.round(cssH * dpr);
+    this.pixel = Math.max(1, Math.round(h / 250));
     this.width = Math.ceil(w / this.pixel);
     this.height = Math.ceil(h / this.pixel);
     this.gl.setSize(this.width, this.height, false);
-    this.canvas.style.width = this.width * this.pixel + 'px';
-    this.canvas.style.height = this.height * this.pixel + 'px';
+    this.canvas.style.width = (this.width * this.pixel) / dpr + 'px';
+    this.canvas.style.height = (this.height * this.pixel) / dpr + 'px';
+    this.uniforms.res.value.set(this.width, this.height);
     this.camera.aspect = this.width / this.height;
     this.camera.updateProjectionMatrix();
   }
@@ -310,13 +311,16 @@ export class GameScene {
     if (!this.chase) want = 0;
     this.yaw = wrap(this.yaw + wrap(want - this.yaw) * ease(this.chase ? 3.6 : 6));
     this.wide += ((me.boostLeft > 0 ? 1 : 0) - this.wide) * ease(5);
-    const ahead = 26 + this.wide * 14;
+    const ahead = 34 + this.wide * 24;
     const tx = mx + (this.chase ? Math.sin(this.yaw) * ahead : me.vx * 0.2), ty = my - (this.chase ? Math.cos(this.yaw) * ahead : -me.vy * 0.2);
     const far = Math.hypot(tx - this.focus.x, ty - this.focus.z) > 400;
     const k = far ? ease(3) : ease(14);
     this.focus.x += (tx - this.focus.x) * k;
     this.focus.z += (ty - this.focus.z) * k;
-    const pitch = this.chase ? 0.78 : 1.02, dist = 218 + this.wide * 30;
+    const pitch = this.chase ? 0.8 : 1.02;
+    // At this distance one map unit covers exactly one game pixel.
+    const dist = this.height / (2 * Math.tan((FOV * Math.PI) / 360));
+    this.uniforms.base.value = dist;
     this.shake = Math.max(0, this.shake - dt * 16);
     const sx = (Math.random() - 0.5) * this.shake, sy = (Math.random() - 0.5) * this.shake;
     this.camera.position.set(
@@ -324,17 +328,13 @@ export class GameScene {
       ALT + Math.sin(pitch) * dist + sy,
       this.focus.z + Math.cos(this.yaw) * Math.cos(pitch) * dist,
     );
-    this.camera.fov = 46 + this.wide * 9;
+    this.camera.fov = FOV * (1 + this.wide * 0.1);
     this.camera.updateProjectionMatrix();
     this.camera.lookAt(this.focus.x + sx, ALT, this.focus.z);
     this.camera.updateMatrixWorld();
-    this.uniforms.right.value.set(1, 0, 0).applyQuaternion(this.camera.quaternion);
-    const camUp = new THREE.Vector3(0, 1, 0).applyQuaternion(this.camera.quaternion);
-    this.uniforms.up.value.set(0, 1, 0).lerp(camUp, TILT).normalize();
-
-    this.blades.quaternion.copy(this.camera.quaternion);
-    this.blades.rotateZ(-Math.floor(time * 9) * 0.13);
-    this.blades.position.y = 23;
+    const f = this.atlas.at['blades' + (Math.floor(time * 9) % BLADE_FRAMES)];
+    this.blades.setXYZW(0, f.u, f.v, f.du, f.dv);
+    this.blades.needsUpdate = true;
 
     sim.planes.forEach((p, i) => this.drawPlane(this.planes[i], p, alpha, dt, time, ease));
 
@@ -361,7 +361,7 @@ export class GameScene {
     v.root.position.set(x, ALT + bob, y);
     v.root.rotation.y = -h;
     // Lean into the turn; in a drift the plane also leans against the slide.
-    const bank = Math.max(-1.05, Math.min(1.05, p.spin * 0.3 + p.slip * 0.0035));
+    const bank = Math.max(-1.05, Math.min(1.05, p.spin * 0.5 + p.slip * 0.0016));
     v.bank += (bank - v.bank) * ease(9);
     const pitch = p.boostLeft > 0 ? -0.16 : p.input.thrust < 0 ? 0.14 : p.input.thrust > 0 ? -0.05 : 0;
     v.pitch += (pitch - v.pitch) * ease(5);
@@ -375,14 +375,14 @@ export class GameScene {
     if (x + 16 < 0 || y + 20 < 0 || x + 16 > WORLD || y + 20 > WORLD) v.shadow.visible = false;
 
     // Wingtip trails, stronger the harder you turn, drift or boost.
-    const force = Math.min(1, Math.abs(p.slip) / 60 + Math.abs(p.spin) * 0.16 + (p.boostLeft > 0 ? 0.7 : 0));
+    const force = Math.min(1, Math.abs(p.slip) / 130 + Math.abs(p.spin) * 0.2 + (p.boostLeft > 0 ? 0.7 : 0));
     const a = p.alive ? 0.1 + force * 0.75 : 0;
     v.tick += dt;
     const add = v.tick >= 1 / 60 || !v.trail[0].length; // same trail length on every screen speed
     if (add) v.tick %= 1 / 60;
     if (add) [-1, 1].forEach((s, k) => {
       const t = v.trail[k], w = 12 * Math.cos(v.bank);
-      t.unshift({ x: x + Math.cos(h) * w * s, y: y + Math.sin(h) * w * s, z: ALT + bob + 5 - Math.sin(v.bank) * 12 * s, a: t.length && Math.hypot(t[0].x - x, t[0].y - y) > 70 ? 0 : a });
+      t.unshift({ x: x + Math.cos(h) * w * s, y: y + Math.sin(h) * w * s, z: ALT + bob + 5 - Math.sin(v.bank) * 12 * s, a: t.length && Math.hypot(t[0].x - x, t[0].y - y) > 130 ? 0 : a });
       if (t.length > TRAIL) t.pop();
     });
     const pos = v.line.geometry.attributes.position as THREE.BufferAttribute, al = v.line.geometry.attributes.a as THREE.BufferAttribute;
@@ -399,7 +399,7 @@ export class GameScene {
     const bx = x - Math.sin(h) * 12, by = y + Math.cos(h) * 12, r = () => Math.random() - 0.5;
     if (p.boostLeft > 0 && Math.random() < dt * 90)
       this.emit({ x: bx + r() * 4, y: by + r() * 4, vx: r() * 14, vy: r() * 14, max: 0.45, size: 6, colors: JET });
-    if (p.drifting && Math.abs(p.slip) > 25 && Math.random() < dt * 34)
+    if (p.drifting && Math.abs(p.slip) > 50 && Math.random() < dt * 55)
       this.emit({ x: bx + r() * 8, y: by + r() * 8, vx: p.vx * 0.2, vy: p.vy * 0.2, max: 0.5, size: 5, glyphs: ['mid', 'light', 'light'], colors: [JET[0], SMOKE[0]] });
     if (p.hp <= MAX_HP / 2 && Math.random() < dt * (p.hp <= 1 ? 40 : 14))
       this.emit({ x: x + r() * 6, y: y + r() * 6, vz: 12, max: 0.9, size: 6, colors: p.hp <= 1 && Math.random() < 0.4 ? FIRE : SMOKE });

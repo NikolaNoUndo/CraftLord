@@ -24,6 +24,10 @@ npm run dev
 | T | panel za podešavanje fizike |
 | P, M | pauza, zvuk |
 
+## Pikseli
+
+Jedan piksel sprajta je uvek jedan piksel igre, a jedan piksel igre je uvek ceo broj piksela ekrana. Zato sprajtove crtaj u veličini 1:1 (avion oko 27×25, kuća oko 19×17, drvo oko 17×18).
+
 ## Gde je šta
 
 - `src/sim/config.ts`: svi brojevi za fiziku

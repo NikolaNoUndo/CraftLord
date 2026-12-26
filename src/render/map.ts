@@ -8,7 +8,7 @@ export interface GameMap { canvas: HTMLCanvasElement; props: Prop[]; mill: { x: 
 
 const riverX = (y: number) => W * 0.66 + Math.sin(y / 190) * 95 + Math.sin(y / 67 + 1) * 26;
 const roadY = (x: number) => W * 0.47 + Math.sin(x / 230 + 2) * 70 + Math.sin(x / 70) * 12;
-const VILLAGES = [[0.33, 0.44], [0.82, 0.53], [0.52, 0.84]].map(([x, y]) => ({ x: x * W, y: y * W }));
+const VILLAGES = [[0.33, 0.44], [0.82, 0.53], [0.52, 0.84], [0.14, 0.25], [0.86, 0.84]].map(([x, y]) => ({ x: x * W, y: y * W }));
 const FIELD = { x: 0.22 * W, y: 0.68 * W, r: 0.17 * W };
 const CASTLE = { x: 0.5 * W, y: 0.2 * W };
 const MILL = { x: 0.23 * W, y: 0.67 * W };
@@ -37,22 +37,33 @@ export function buildMap(): GameMap {
     return f;
   };
   // Fields: irregular patches, each ploughed in its own direction.
-  const seeds = Array.from({ length: 34 }, () => {
+  const seeds = Array.from({ length: 60 }, () => {
     const a = r() * 6.283, q = Math.sqrt(r()) * FIELD.r;
     return { x: FIELD.x + Math.cos(a) * q, y: FIELD.y + Math.sin(a) * q, a: Math.floor(r() * 4) * 0.785, t: r() };
   });
   const hedges: Prop[] = [];
+  // Slow-changing fields are worked out every 4th pixel and blended between.
+  const G = W / 4 + 2, coarse = (f: (x: number, y: number) => number) => {
+    const g = new Float32Array(G * G);
+    for (let y = 0; y < G; y++) for (let x = 0; x < G; x++) g[y * G + x] = f(x * 4, y * 4);
+    return (x: number, y: number) => {
+      const i = (y >> 2) * G + (x >> 2), u = (x & 3) / 4, v = (y & 3) / 4;
+      return (g[i] * (1 - u) + g[i + 1] * u) * (1 - v) + (g[i + G] * (1 - u) + g[i + G + 1] * u) * v;
+    };
+  };
+  const woods = coarse(forest), tone = coarse((x, y) => big(x / 90, y / 60) * 0.55 + mid(x / 22, y / 13) * 0.45);
 
   for (let y = 0; y < W; y++) for (let x = 0; x < W; x++) {
     const j = r();
-    const n = big(x / 90, y / 60) * 0.55 + mid(x / 22, y / 13) * 0.45 + (j - 0.5) * 0.06;
+    const n = tone(x, y) + (j - 0.5) * 0.06;
     let c: RGB = grass[Math.max(0, Math.min(4, Math.floor((n - 0.18) * 7.5)))];
     if (small(x / 5, y / 3) > 0.86) c = grass[n > 0.5 ? 1 : 0];
-    const f = forest(x, y);
+    const f = woods(x, y);
     if (f > 0.52 + (j - 0.5) * 0.05) c = floor[Math.floor(mid(x / 7, y / 7) * 2.99)];
     else if (f > 0.48 && j > 0.35) c = grass[0];
 
-    const fd = Math.hypot(x - FIELD.x, y - FIELD.y) + (big(x / 40, y / 40) - 0.5) * 60;
+    const near = Math.hypot(x - FIELD.x, y - FIELD.y);
+    const fd = near < FIELD.r + 31 ? near + (big(x / 40, y / 40) - 0.5) * 60 : near;
     if (fd < FIELD.r) {
       let a = 1e9, b = 1e9, s = seeds[0];
       for (const q of seeds) {
@@ -68,13 +79,16 @@ export function buildMap(): GameMap {
       }
     }
     for (const v of VILLAGES) {
+      if (Math.abs(x - v.x) > 75 || Math.abs(y - v.y) > 60) continue;
       const q = Math.hypot((x - v.x) * 0.8, y - v.y) + (mid(x / 12, y / 12) - 0.5) * 40;
       if (q < 38) c = path[j > 0.85 ? 1 : mid(x / 6, y / 5) > 0.6 ? 2 : 0];
     }
     const castlePath = y > CASTLE.y && y < roadY(x) ? Math.abs(x - CASTLE.x - Math.sin(y / 40) * 18) : 99;
-    const road = Math.min(Math.abs(y - roadY(x)), castlePath) + (mid(x / 6, y / 6) - 0.5) * 3;
+    const lane = Math.min(Math.abs(y - roadY(x)), castlePath);
+    const road = lane < 7 ? lane + (mid(x / 6, y / 6) - 0.5) * 3 : 99;
     if (road < 5) c = path[road > 3.6 ? 2 : j > 0.9 ? 1 : 0];
-    const rv = Math.abs(x - riverX(y)) * 0.85 + (mid(x / 14, y / 14) - 0.5) * 9;
+    const away = Math.abs(x - riverX(y)) * 0.85;
+    const rv = away > 27 ? 99 : away + (mid(x / 14, y / 14) - 0.5) * 9;
     if (rv < 22) {
       const onBridge = Math.abs(y - roadY(x)) < 6;
       if (onBridge) c = hex(Math.abs(y - roadY(x)) > 4.6 ? '#2b2a28' : x % 4 === 0 ? '#6d6253' : '#8c8069');
@@ -104,14 +118,14 @@ export function buildMap(): GameMap {
     for (let k = 0; k < 11; k++) {
       const a = (k / 11) * 6.283 + r() * 0.3, q = 34 + r() * 26;
       const x = v.x + Math.cos(a) * q * 1.3, y = v.y + Math.sin(a) * q;
-      if (free(x, y, 6)) props.push({ kind: 'house' + (i * 2 + Math.floor(r() * 2)), x, y });
+      if (free(x, y, 6)) props.push({ kind: 'house' + ((i % 3) * 2 + Math.floor(r() * 2)), x, y });
     }
   });
   props.push({ kind: 'church', x: VILLAGES[0].x + 4, y: VILLAGES[0].y - 24 });
   props.push({ kind: 'castle', ...CASTLE });
   for (let k = 0; k < 9; k++) props.push({ kind: pick('house', 6), x: CASTLE.x + (k - 4) * 21 + r() * 6, y: CASTLE.y + 38 + Math.abs(k - 4) * 5 + r() * 14 });
   props.push({ kind: 'windmill', ...MILL }, { kind: 'house0', x: MILL.x + 26, y: MILL.y + 5 });
-  for (const [x, y] of [[0.86, 0.17], [0.89, 0.2], [0.12, 0.2], [0.86, 0.86]]) props.push({ kind: pick('ruin', 2), x: x * W, y: y * W });
+  for (const [x, y] of [[0.86, 0.17], [0.89, 0.2], [0.1, 0.42], [0.7, 0.93]]) props.push({ kind: pick('ruin', 2), x: x * W, y: y * W });
   for (let k = 0; k < 14; k++) props.push({ kind: 'hay', x: FIELD.x + (r() - 0.5) * FIELD.r * 1.4, y: FIELD.y + (r() - 0.5) * FIELD.r * 1.4 });
   // Nothing may grow through the big buildings.
   const clear = props.filter((p) => !/tree|pine|rust|bush|hay|rock/.test(p.kind) ||
@@ -119,7 +133,7 @@ export function buildMap(): GameMap {
 
   // Sheep: two white pixels and a dark one.
   const dot = (x: number, y: number, c: RGB) => { const i = ((y | 0) * W + (x | 0)) * 4; d[i] = c[0]; d[i + 1] = c[1]; d[i + 2] = c[2]; };
-  for (let k = 0; k < 40; k++) {
+  for (let k = 0; k < 80; k++) {
     const x = 40 + r() * (W - 80), y = 40 + r() * (W - 80);
     if (forest(x, y) > 0.45 || !free(x, y, 6)) continue;
     for (let q = 0; q < 4; q++) { const sx = x + r() * 22, sy = y + r() * 14; dot(sx, sy, hex('#dcdccb')); dot(sx + 1, sy, hex('#dcdccb')); dot(sx + 2, sy, hex('#39403a')); }

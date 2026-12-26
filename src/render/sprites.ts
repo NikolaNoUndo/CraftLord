@@ -110,13 +110,16 @@ function windmill() {
   return p.outline(INK).canvas();
 }
 
-function blades() {
-  const S = 35, p = new Px(S, S), c = 17;
-  for (let i = 1; i < 16; i++) {
-    for (const [dx, dy] of [[1, 0], [0, 1], [-1, 0], [0, -1]]) {
-      p.set(c + dx * i, c + dy * i, '#6b5646');
-      if (i > 4) for (let k = 1; k < 4; k++)
-        p.set(c + dx * i - dy * k, c + dy * i + dx * k, i % 3 === 0 || k === 3 ? '#6b5646' : '#d5cdb4');
+/** The sails look the same every quarter turn, so a few frames are enough. */
+export const BLADE_FRAMES = 8;
+function blades(frame: number) {
+  const S = 37, p = new Px(S, S), c = 18, t = (frame / BLADE_FRAMES) * (Math.PI / 2);
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+    let u = (x - c) * Math.cos(t) + (y - c) * Math.sin(t), v = -(x - c) * Math.sin(t) + (y - c) * Math.cos(t);
+    for (let k = 0; k < 4; k++) {
+      if (u > 0 && u < 16 && Math.abs(v) < 0.75) p.set(x, y, '#6b5646');
+      else if (u > 4 && u < 16 && v > 0 && v < 4) p.set(x, y, v > 3 || Math.floor(u) % 4 === 0 ? '#6b5646' : '#d5cdb4');
+      [u, v] = [v, -u];
     }
   }
   p.rect(c - 1, c - 1, 3, 3, '#3b302b');
@@ -164,6 +167,42 @@ function glyph(g: Glyph) {
   return p.canvas();
 }
 
+/** A cloud typed out of 8x8 shade characters. */
+function cloud(k: number) {
+  const w = 13 + k * 2, h = 5 + (k % 2) * 2, p = new Px(w * 8, h * 8), r = makeRng(70 + k);
+  const puffs = Array.from({ length: 5 }, (_, i) => ({ x: ((i + 1) / 6) * w, y: h * (0.4 + r() * 0.25), r: h * (0.28 + r() * 0.2) * (i === 0 || i === 4 ? 0.7 : 1) }));
+  for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
+    let q = 9;
+    for (const f of puffs) q = Math.min(q, Math.hypot((i + 0.5 - f.x) * 0.8, j + 0.5 - f.y) / f.r);
+    if (q > 1.25) continue;
+    const g = glyphArt[q < 0.55 ? 'dark' : q < 0.95 ? 'mid' : 'light'];
+    for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) if (g(x, y)) p.set(i * 8 + x, j * 8 + y, j < h * 0.45 ? '#d3dcd6' : '#a9b8b8');
+  }
+  return p.canvas();
+}
+
+/** Doubles a sprite while keeping its edges clean (Scale2x), three times over.
+ *  Rotating the big copy keeps the small pixels tidy on screen. */
+export function smoothUp(c: HTMLCanvasElement): HTMLCanvasElement {
+  let w = c.width, h = c.height;
+  let s = new Uint32Array(c.getContext('2d')!.getImageData(0, 0, w, h).data.buffer);
+  for (let n = 0; n < 3; n++) {
+    const d = new Uint32Array(w * h * 4), at = (x: number, y: number) => (x < 0 || y < 0 || x >= w || y >= h ? 0 : s[y * w + x]);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const p = at(x, y), a = at(x, y - 1), b = at(x + 1, y), l = at(x - 1, y), e = at(x, y + 1), o = y * 4 * w + x * 2;
+      d[o] = l === a && l !== e && a !== b ? a : p;
+      d[o + 1] = a === b && a !== l && b !== e ? b : p;
+      d[o + 2 * w] = e === l && e !== b && l !== a ? l : p;
+      d[o + 2 * w + 1] = b === e && b !== a && e !== l ? e : p;
+    }
+    s = d; w *= 2; h *= 2;
+  }
+  const out = document.createElement('canvas');
+  out.width = w; out.height = h;
+  out.getContext('2d')!.putImageData(new ImageData(new Uint8ClampedArray(s.buffer as ArrayBuffer), w, h), 0, 0);
+  return out;
+}
+
 export interface Region { u: number; v: number; du: number; dv: number; w: number; h: number }
 export interface Atlas { canvas: HTMLCanvasElement; at: Record<string, Region> }
 
@@ -181,10 +220,12 @@ export function buildAtlas(): Atlas {
     art['house' + i * 2] = house(17 + i, r, white, false);
     art['house' + (i * 2 + 1)] = house(18, r, white, true);
   });
-  Object.assign(art, { castle: castle(), church: church(), windmill: windmill(), blades: blades(), ruin0: ruin(1), ruin1: ruin(4), rock0: rock(1), rock1: rock(5), hay: hay() });
+  Object.assign(art, { castle: castle(), church: church(), windmill: windmill(), ruin0: ruin(1), ruin1: ruin(4), rock0: rock(1), rock1: rock(5), hay: hay() });
+  for (let i = 0; i < BLADE_FRAMES; i++) art['blades' + i] = blades(i);
+  for (let i = 0; i < 4; i++) art['cloud' + i] = cloud(i);
   for (const g of GLYPHS) art['g_' + g] = glyph(g);
 
-  const S = 256, canvas = document.createElement('canvas');
+  const S = 512, canvas = document.createElement('canvas');
   canvas.width = canvas.height = S;
   const ctx = canvas.getContext('2d')!, at: Atlas['at'] = {};
   let x = 1, y = 1, row = 0;

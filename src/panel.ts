@@ -2,23 +2,24 @@
 import { DEFAULTS, type Tune, tune } from './sim/config';
 
 const ROWS: [keyof Tune, string, number, number, number][] = [
-  ['cruise', 'Brzina', 40, 220, 5],
-  ['fast', 'Brzina na W', 60, 300, 5],
-  ['slow', 'Brzina na S', 20, 150, 2],
+  ['cruise', 'Brzina', 60, 400, 5],
+  ['fast', 'Brzina na W', 80, 500, 5],
+  ['slow', 'Brzina na S', 40, 300, 5],
   ['accel', 'Ubrzanje', 0.5, 6, 0.1],
-  ['turnRate', 'Skretanje', 0.8, 6, 0.1],
-  ['turnResponse', 'Odziv skretanja', 1, 16, 0.5],
-  ['grip', 'Držanje u letu', 0.5, 12, 0.25],
-  ['driftGrip', 'Držanje u driftu', 0, 4, 0.05],
-  ['driftTurn', 'Skretanje u driftu', 1, 3, 0.05],
-  ['boostSpeed', 'Brzina boosta', 150, 500, 5],
+  ['turnRate', 'Skretanje', 0.5, 4, 0.05],
+  ['turnResponse', 'Odziv skretanja', 0.5, 12, 0.1],
+  ['grip', 'Držanje pravca', 0.5, 12, 0.25],
+  ['driftRadius', 'Veličina luka u driftu', 80, 800, 10],
+  ['driftAngle', 'Ugao nosa u driftu', 20, 100, 1],
+  ['driftSwing', 'Ulazak u drift', 0.5, 6, 0.1],
+  ['boostSpeed', 'Brzina boosta', 250, 900, 10],
   ['boostTime', 'Trajanje boosta', 0.2, 3, 0.1],
   ['boostDelay', 'Čekanje na boost', 0, 8, 0.1],
   ['fireDelay', 'Čekanje na pucanj', 0.05, 1, 0.01],
-  ['bulletSpeed', 'Brzina metka', 200, 900, 10],
+  ['bulletSpeed', 'Brzina metka', 300, 1200, 10],
   ['bulletLife', 'Domet metka', 0.3, 2, 0.05],
 ];
-const KEY = 'craftlord-tune';
+const KEY = 'craftlord-tune-2';
 
 export function setupPanel() {
   const panel = document.getElementById('panel')!, rows = document.getElementById('rows')!, note = document.getElementById('note')!;

@@ -114,7 +114,6 @@ export class Sim {
     p.px = p.x; p.py = p.y; p.ph = p.h;
     p.shield = Math.max(0, p.shield - STEP);
     p.fireWait = Math.max(0, p.fireWait - STEP);
-    p.drifting = i.drift;
 
     // Boost: one fixed burst, then a wait before the next one.
     if (p.boostLeft > 0) {
@@ -126,40 +125,49 @@ export class Sim {
       p.boostLeft = tune.boostTime;
       this.events.push({ type: 'boost', id: p.id });
     }
-    const boosting = p.boostLeft > 0;
-
-    // Turning. Fast planes turn wider; drifting swings the nose round.
     const speed = Math.hypot(p.vx, p.vy);
-    let rate = tune.turnRate * (1.15 - 0.3 * Math.min(1.5, speed / tune.fast));
-    if (p.drifting) rate *= tune.driftTurn;
-    let want = Math.max(-1, Math.min(1, i.turn)) * rate;
-
-    // Past the edge of the map the wind turns you back towards the middle.
+    let dir = Math.atan2(p.vx, -p.vy); //  where the plane is really going
+    let slip = wrap(p.h - dir); //         how far the nose points away from that
+    const turn = Math.max(-1, Math.min(1, i.turn));
     const out = Math.max(-p.x, -p.y, p.x - WORLD, p.y - WORLD, 0);
+    p.drifting = i.drift && out <= 0;
+
+    let want: number, path: number;
+    if (p.drifting) {
+      // Drift: the nose swings into the turn up to driftAngle and holds there,
+      // while the plane keeps its speed and sweeps along a wide arc.
+      const max = (tune.driftAngle * Math.PI) / 180;
+      path = (speed / tune.driftRadius) * Math.max(-1.3, Math.min(1.3, slip / max));
+      if (p.boostLeft > 0) path *= 1.5;
+      const room = Math.max(-1, Math.min(1, (turn * max - slip) / 0.35));
+      want = path + (turn ? room * tune.driftSwing : 0);
+    } else {
+      // Normal flight: a heavy plane that turns slowly, wider when it is fast.
+      want = turn * tune.turnRate * (1.15 - 0.15 * Math.min(2, speed / tune.cruise));
+      path = 0;
+    }
+    // Past the edge of the map the wind turns you back towards the middle.
     if (out > 0) {
       const home = wrap(Math.atan2(WORLD / 2 - p.x, -(WORLD / 2 - p.y)) - p.h);
       const force = Math.min(1, out / 90);
-      want = want * (1 - force) + Math.max(-1, Math.min(1, home * 2)) * tune.turnRate * 1.3 * force;
+      want = want * (1 - force) + Math.max(-1, Math.min(1, home * 2)) * 3 * force;
     }
-    p.spin = toward(p.spin, want, tune.turnResponse);
+    p.spin = toward(p.spin, want, p.drifting || out > 0 ? tune.turnResponse * 2.5 : tune.turnResponse);
     p.h = wrap(p.h + p.spin * STEP);
 
-    // Split the speed into "along the nose" and "sideways". The engine only
-    // pushes along the nose; grip eats the sideways part. Low grip = drift.
-    const fx = Math.sin(p.h), fy = -Math.cos(p.h);
-    let along = p.vx * fx + p.vy * fy;
-    let side = p.vx * -fy + p.vy * fx;
-    const target = boosting ? tune.boostSpeed
+    slip = wrap(p.h - dir);
+    dir += p.drifting ? path * STEP : slip * (1 - Math.exp(-tune.grip * STEP));
+    const target = p.boostLeft > 0 ? tune.boostSpeed
       : i.thrust > 0 ? tune.cruise + (tune.fast - tune.cruise) * i.thrust
       : tune.cruise + (tune.cruise - tune.slow) * i.thrust;
-    const push = boosting ? tune.accel * 4 : p.drifting ? tune.accel * 0.55 : tune.accel;
-    along = toward(along, target, push);
-    side = toward(side, 0, p.drifting ? tune.driftGrip : tune.grip);
-    p.slip = side;
-    p.vx = fx * along - fy * side;
-    p.vy = fy * along + fx * side;
+    const push = p.boostLeft > 0 ? tune.accel * 4 : p.drifting ? tune.accel * 0.4 : tune.accel;
+    const v = toward(speed, target * (p.drifting ? 0.94 : 1), push);
+    p.vx = Math.sin(dir) * v;
+    p.vy = -Math.cos(dir) * v;
     p.x += p.vx * STEP;
     p.y += p.vy * STEP;
+    const fx = Math.sin(p.h), fy = -Math.cos(p.h);
+    p.slip = p.vx * -fy + p.vy * fx;
 
     if (i.fire && p.fireWait <= 0) {
       p.fireWait = tune.fireDelay;
@@ -167,7 +175,7 @@ export class Sim {
       const bx = p.x + fx * 11 - fy * 5 * p.gun;
       const by = p.y + fy * 11 + fx * 5 * p.gun;
       // Bullets go where the nose points, so you can shoot sideways in a drift.
-      const v = tune.bulletSpeed + Math.max(0, along) * 0.5;
+      const v = tune.bulletSpeed + Math.max(0, p.vx * fx + p.vy * fy) * 0.5;
       this.bullets.push({ owner: p.id, x: bx, y: by, px: bx, py: by, vx: fx * v, vy: fy * v, life: tune.bulletLife });
       this.events.push({ type: 'shot', id: p.id, x: bx, y: by });
     }
@@ -184,7 +192,7 @@ export class Sim {
         b.life = 0;
         if (p.shield > 0) continue;
         p.hp--;
-        p.vx += b.vx * 0.05; p.vy += b.vy * 0.05;
+        p.vx += b.vx * 0.04; p.vy += b.vy * 0.04;
         const e = { id: p.id, by: b.owner, x: p.x, y: p.y };
         if (p.hp > 0) { this.events.push({ type: 'hit', ...e }); continue; }
         p.alive = false;
