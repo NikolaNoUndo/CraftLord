@@ -7,6 +7,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 </head>
 <body>
+<script>try { if (localStorage.getItem('craftlord-mode-2') === 'hd') document.body.className = 'hd loading'; } catch { /* storage may be blocked */ }</script>
 <div id="stage"><canvas id="world"></canvas><canvas id="hud"></canvas></div>
 <div id="title">
   <h1>CraftLord</h1>
@@ -46,6 +47,7 @@
     </ul>
   </div>
 </div>
+<p id="toast" role="status" hidden></p>
 <button id="open">T: fizika</button>
 <aside id="panel" aria-label="Podešavanje fizike" hidden>
   <header><h2>Fizika leta</h2><button id="close">Zatvori</button></header>
