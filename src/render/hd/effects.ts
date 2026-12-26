@@ -7,7 +7,7 @@ import { LOW_HP, MAX_HP } from '../../sim/config';
 import type { Bullet, Plane } from '../../sim/sim';
 import type { Pose } from '../view';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
-import { dress, lathe, model, part, uniforms } from './kit';
+import { dress, lathe, lin, model, part, uniforms } from './kit';
 
 type RGB = readonly [number, number, number];
 /** Shapes the shader can draw. */
@@ -104,7 +104,7 @@ export class Effects {
         }`,
       fragmentShader: `uniform float uNow; uniform sampler2D uNoise; varying vec2 q; varying vec4 col; varying vec4 k; varying vec3 sv; varying float near;
         // From dull red through orange to white-hot.
-        vec3 burn(float h){ return vec3(1.7,.16,.02)*smoothstep(.0,.3,h)+vec3(3.1,1.05,.10)*smoothstep(.22,.62,h)+vec3(2.6,2.5,1.5)*smoothstep(.6,1.05,h); }
+        vec3 burn(float h){ return vec3(1.7,.16,.02)*smoothstep(.0,.3,h)+vec3(2.5,.88,.09)*smoothstep(.22,.66,h)+vec3(1.3,1.25,.7)*smoothstep(.68,1.1,h); }
         void main(){
           float t=k.y, r=length(q); vec4 o;
           if(k.x<.5){
@@ -116,7 +116,7 @@ export class Effects {
             vec3 c=col.rgb*${sunSide}*(.72+.4*n);
             float h=k.w*(1.12-t*1.75)+(n-.52)*.95*min(1.,k.w*1.4)-r*.24*k.w, f=smoothstep(.02,.3,h)*step(.01,k.w);
             c=mix(c,burn(h),f); al*=mix(col.a,min(1.,col.a*1.5),f)*near; o=vec4(c*al,al*(1.-f*.35));
-          } else if(k.x<1.5){ float g=max(0.,exp(-r*r*4.6)-.0101); o=vec4(col.rgb*g*col.a*(1.-t)*(1.-t),0.); }
+          } else if(k.x<1.5){ float g=max(0.,exp(-r*r*4.6)-.0101); o=vec4(col.rgb*g*col.a*(1.-t)*(1.-t)*near,0.); }
           else if(k.x<2.5){ // sparks and tracers: a bright head and a tail of light
             float y=q.y*.5+.5, x=q.x/mix(.35,1.,y), body=y*y*smoothstep(1.,.93,y+x*x*.05), core=exp(-x*x*22.), halo=exp(-x*x*4.2)-.015;
             o=vec4((col.rgb*(max(halo,0.)*.38+core*.7)+vec3(5.,4.6,3.8)*core*core*smoothstep(.45,.95,y))*body*col.a*(1.-t*t),0.);
@@ -124,10 +124,10 @@ export class Effects {
             float y=.5-q.y*.5, n=texture2D(uNoise,vec2(q.x*.12+k.z,k.z-y*.22+uNow*2.1)).r, n2=texture2D(uNoise,vec2(q.x*.2-k.z,-y*.4+uNow*3.4)).a;
             float w=mix(.42,.72,smoothstep(0.,.22,y))*pow(max(0.,1.-y),.65), x=abs(q.x+(n2-.5)*y*.7)/max(w,.02), s=smoothstep(1.15,.15,x+(n-.5)*y*1.3)*smoothstep(0.,.04,y);
             float hot=s*(1.-y*.95); vec3 c=col.rgb*s*(1.-y*.55)+vec3(5.5,4.6,3.2)*pow(hot,3.)*1.2+vec3(.35,.9,2.6)*k.w*s*exp(-y*7.); o=vec4(c*col.a,s*col.a*.22);
-          } else if(k.x<4.5){ if(r>1.) discard; float n=texture2D(uNoise,q*.3+k.z).a, w=mix(.05,.14,t), e=(r-.86)/w, g=exp(-e*e)*smoothstep(1.,.95,r)+.16*smoothstep(.2,.86,r)*smoothstep(.9,.86,r);
+          } else if(k.x<4.5){ if(r>1.) discard; float n=texture2D(uNoise,q*.3+k.z).a, w=mix(.035,.09,t), e=(r-.86)/w, g=exp(-e*e)*smoothstep(1.,.95,r)+.16*smoothstep(.2,.86,r)*smoothstep(.9,.86,r);
             float f=(1.-t)*(1.-t)*(.62+.6*n); o=vec4(col.rgb*g*f*col.a,g*f*col.a*.12); }
           else { float c=cos(k.z),s=sin(k.z); vec2 p=mat2(c,s,-s,c)*q; float cr=max(0.,1.-abs(p.x)*1.06)*exp(-abs(p.y)*17.)+max(0.,1.-abs(p.y)*1.06)*exp(-abs(p.x)*17.), g=exp(-r*r*16.);
-            float f=k.w>0.?sin(3.14159*sqrt(t)):1.-t*t; o=vec4((col.rgb*(cr*.8+g*.8)+vec3(4.)*g*g)*col.a*f,0.); }
+            float f=k.w>0.?sin(3.14159*sqrt(t)):1.-t*t; o=vec4((col.rgb*(cr*.8+g*.8)+vec3(4.)*g*g)*col.a*f*near,0.); }
           gl_FragColor=o;
         }`,
     }));
@@ -145,14 +145,14 @@ export class Effects {
           mat3 m=mat3(q*ax.x*ax.x+cos(an),q*ax.x*ax.y+ax.z*s,q*ax.z*ax.x-ax.y*s, q*ax.x*ax.y-ax.z*s,q*ax.y*ax.y+cos(an),q*ax.y*ax.z+ax.x*s, q*ax.z*ax.x+ax.y*s,q*ax.y*ax.z-ax.x*s,q*ax.z*ax.z+cos(an));
           vec3 p=d0.xyz+d1.xyz*(1.-exp(-${DEBRIS.drag.toFixed(1)}*age))/${DEBRIS.drag.toFixed(1)}+m*(position*d2.xyz)*smoothstep(1.,.72,t); p.y-=${(DEBRIS.fall / 2).toFixed(1)}*age*age;
           vec3 n=m*normalize(normal/d2.xyz); float l=max(dot(n,uSun),0.), h=n.y*.5+.5; vec3 v=normalize(cameraPosition-p);
-          c=d3.rgb*(vec3(2.1,1.85,1.5)*l+mix(vec3(.30,.32,.28),vec3(.62,.74,.9),h))+vec3(.9)*pow(max(dot(reflect(-uSun,n),v),0.),18.);
+          c=d3.rgb*(vec3(1.35,1.2,.98)*l+mix(vec3(.24,.25,.22),vec3(.42,.5,.62),h))+vec3(.4)*pow(max(dot(reflect(-uSun,n),v),0.),18.);
           c+=vec3(3.2,1.1,.15)*d3.w*exp(-age*5.); gl_Position=projectionMatrix*viewMatrix*vec4(p,1.); }`,
       fragmentShader: `varying vec3 c; void main(){ gl_FragColor=vec4(c,1.); }`,
     }));
     chunks.frustumCulled = false;
 
     const shell = model(
-      part(lathe([[0.1, -6.4], [0.75, -5.2], [1.25, -3], [1.3, 2.6], [0.95, 4.2]], 14).rotateX(-Math.PI / 2), (p) => new THREE.Color().setRGB(...(p.z < -2.9 ? [0.72, 0.05, 0.03] as const : Math.abs(p.z - 1.6) < 0.7 ? [0.72, 0.05, 0.03] as const : [0.85, 0.83, 0.78] as const))),
+      part(lathe([[0.1, -6.4], [0.75, -5.2], [1.25, -3], [1.3, 2.6], [0.95, 4.2]], 14).rotateX(-Math.PI / 2), (p) => lin(p.z < -2.9 || Math.abs(p.z - 1.6) < 0.7 ? '#dc4030' : '#ece8de')),
       ...[0, 1, 2, 3].map((k) => part(new THREE.BoxGeometry(0.28, 2.1, 2.6).translate(0, 1.7, 3.1), '#c8372c').rotateZ((k * Math.PI) / 2 + 0.785)));
     this.rockets = new THREE.InstancedMesh(shell, dress(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.4 }), { key: 'rocket', clouds: false }), 48);
     this.rockets.frustumCulled = false; this.rockets.count = 0;
@@ -184,7 +184,7 @@ export class Effects {
     // The fireball: burns first, then the same clouds are dark smoke, then grey.
     for (let i = 0; i < n(15); i++) {
       const [dx, dy, dz] = dir(0.8), v = (22 + Math.random() * 78) * s, dark = 0.05 + Math.random() * 0.09;
-      this.add(PUFF, { x: x + dx * 3, y: y + dy * 3, z: z + dz * 3, vx: dx * v + ox, vy: dy * v + oy, vz: dz * v + 8, wait: wait + Math.random() * 0.05, life: 0.55 + Math.random() * 0.45, size: 4.5 * s, grow: (10 + Math.random() * 8) * s, drag: 4.2, fall: 16, a: 0.8, c: [dark, dark * 0.95, dark * 0.95], hot: 1.05 + Math.random() * 0.2 });
+      this.add(PUFF, { x: x + dx * 3, y: y + dy * 3, z: z + dz * 3, vx: dx * v + ox, vy: dy * v + oy, vz: dz * v + 8, wait: wait + Math.random() * 0.05, life: 0.55 + Math.random() * 0.45, size: 4.5 * s, grow: (11 + Math.random() * 9) * s, drag: 4, fall: 16, a: 0.8, c: [dark, dark * 0.95, dark * 0.95], hot: 0.95 + Math.random() * 0.22 });
     }
     for (let i = 0; i < n(7); i++) { // light smoke that stays a moment longer
       const [dx, dy, dz] = dir(0.6), v = (12 + Math.random() * 34) * s, g = 0.2 + Math.random() * 0.14;
@@ -194,19 +194,19 @@ export class Effects {
       const [dx, dy, dz] = dir(0.85), v = (90 + Math.random() * 230) * s;
       this.add(STREAK, { x, y, z, vx: dx * v + ox, vy: dy * v + oy, vz: dz * v + 24, wait, life: 0.28 + Math.random() * 0.6, size: 0.75, grow: 0.35, drag: 2.4, fall: -110, c: Math.random() < 0.6 ? AMBER : GOLD });
     }
-    if (power > 0.5) this.add(RING, { x, y, z, wait, life: 0.42, size: 8, grow: 92 * s, a: big ? 0.6 : 0.45, c: [2.6, 2, 1.35] });
+    if (power > 0.5) this.add(RING, { x, y, z, wait, life: 0.42, size: 8, grow: 92 * s, a: big ? 0.45 : 0.35, c: [2.2, 1.75, 1.25] });
     if (big) for (let i = 0; i < Math.round(11 * extra); i++) {
       const [dx, dy, dz] = dir(0.7), v = 45 + Math.random() * 95, panel = i % 3 === 0, w = panel ? 5 + Math.random() * 5 : 1 + Math.random() * 2.4;
       const b = { x: x + dx * 4, y: y + dy * 4, z, vx: dx * v + ox, vy: dy * v + oy, vz: dz * 60 + 38, life: 1 + Math.random() * 0.6 };
-      this.chunk({ ...b, wait, size: panel ? [w, 0.55, 3.4] : i % 3 === 1 ? [w, w * 0.8, w * 1.3] : [0.7, 0.7, 4 + Math.random() * 3], c: i % 5 === 4 ? [0.04, 0.04, 0.05] : coat[i % coat.length], hot: 0.7 });
+      this.chunk({ ...b, wait, size: panel ? [w * 1.2, 0.36, 3.2] : i % 3 === 1 ? [w, w * 0.8, w * 1.3] : [0.7, 0.7, 4 + Math.random() * 3], c: i % 5 === 4 ? [0.04, 0.04, 0.05] : coat[i % coat.length], hot: 0.7 });
       if (i % 3 === 0) for (let k = 0; k < 11; k++) { // burning pieces draw a line of smoke
         const q = 0.05 + k * 0.055, e = (1 - Math.exp(-DEBRIS.drag * q)) / DEBRIS.drag, g = 0.07 + k * 0.012;
         this.add(PUFF, { x: b.x + b.vx * e, y: b.y + b.vy * e, z: b.z + b.vz * e - (DEBRIS.fall / 2) * q * q, wait: wait + q, life: 0.42, size: 2.3 - k * 0.09, grow: 4.2, a: 0.62 - k * 0.035, c: [g, g, g], hot: 1 - k * 0.075, fall: 8 });
       }
     }
-    this.add(GLOW, { x, y, z, wait, life: 0.34, size: 88 * s, c: [2.2, 0.95, 0.3], a: 0.62 });
-    this.add(GLOW, { x, y, z, wait, life: 0.13, size: 40 * s, grow: 52 * s, c: [15, 12.5, 9] });
-    if (big) this.add(STAR, { x, y, z, wait, life: 0.12, size: 58 * s, grow: 74 * s, c: [5, 4, 2.8], a: 0.8 });
+    this.add(GLOW, { x, y, z, wait, life: 0.32, size: 74 * s, c: [1.7, 0.72, 0.22], a: 0.4 });
+    this.add(GLOW, { x, y, z, wait, life: 0.12, size: 20 * s, grow: 30 * s, c: [9, 7.2, 4.8] });
+    if (big) this.add(STAR, { x, y, z, wait, life: 0.11, size: 36 * s, grow: 52 * s, c: [3.4, 2.6, 1.7], a: 0.6 });
   }
   /** A bullet strikes: sparks and chips of paint. */
   strike(x: number, y: number, z: number, coat: readonly RGB[], v: readonly [number, number], hard = 1) {
@@ -250,9 +250,9 @@ export class Effects {
       const k = boost ? Math.min(1, p.boostLeft * 7) : Math.min(0.7, p.kick * 2.4), len = (boost ? 27 : 17) * (0.6 + 0.4 * k), x = v.x - sn * (12 + len / 2), y = v.y + cs * (12 + len / 2);
       this.show(FLAME, { x, y, z, vx: sn, vy: -cs, life: 1, size: boost ? 5.2 : 3.8, long: len, c: boost ? [4.6, 1.5, 0.28] : [0.9, 2.2, 3.6], a: 0.45 + 0.55 * k, hot: 1 }, p.id * 0.37);
       this.show(GLOW, { x: v.x - sn * 14, y: v.y + cs * 14, z, life: 1, size: boost ? 17 : 11, c: boost ? [2.6, 1.2, 0.4] : [0.6, 1.4, 2.2], a: 0.5 * k });
-      each(0, boost ? 85 : 45, (at) => this.add(PUFF, { ...at(rnd() * 1.5, 26), z: z + rnd() * 1.5, vx: p.vx * 0.16 + rnd() * 16, vy: p.vy * 0.16 + rnd() * 16, vz: rnd() * 8, life: 0.36 + Math.random() * 0.16, size: 1.8, grow: 6.4, drag: 2, a: 0.32, c: [0.62, 0.76, 0.86], hot: boost ? 0.62 : 0 }));
+      each(0, boost ? 85 : 45, (at) => this.add(PUFF, { ...at(rnd() * 1.5, 26), z: z + rnd() * 1.5, vx: p.vx * 0.16 + rnd() * 16, vy: p.vy * 0.16 + rnd() * 16, vz: rnd() * 8, life: 0.2 + Math.random() * 0.14, size: 1.5, grow: 5.6, drag: 2, a: 0.26, c: [0.6, 0.77, 0.9], hot: boost ? 0.34 : 0 }));
     }
-    if (p.drifting && Math.abs(p.slip) > 40) { const f = Math.min(1, Math.abs(p.slip) / 130); each(1, 54, (at) => { const s = (Math.random() < 0.5 ? -1 : 1) * (7 + Math.random() * 11); this.add(PUFF, { ...at(s, 5 + Math.random() * 6), z: z + 3 - s * Math.sin(v.bank), vx: p.vx * 0.22 + rnd() * 10, vy: p.vy * 0.22 + rnd() * 10, vz: 4, life: 0.5 + Math.random() * 0.2, size: 2.2, grow: 8.5, drag: 1.6, a: 0.2 * f, c: [0.86, 0.92, 0.98] }); }); }
+    if (p.drifting && Math.abs(p.slip) > 40) { const f = Math.min(1, Math.abs(p.slip) / 130); each(1, 54, (at) => { const s = (Math.random() < 0.5 ? -1 : 1) * (7 + Math.random() * 11); this.add(PUFF, { ...at(s, 5 + Math.random() * 6), z: z + 3 - s * Math.sin(v.bank), vx: p.vx * 0.22 + rnd() * 10, vy: p.vy * 0.22 + rnd() * 10, vz: 4, life: 0.5 + Math.random() * 0.2, size: 2.2, grow: 8.5, drag: 1.6, a: 0.15 * f, c: [0.86, 0.92, 0.98] }); }); }
     if (p.weapon !== 'gun') each(2, 11, (at) => this.add(STAR, { ...at(rnd() * 32, rnd() * 20), z: z + 6 + rnd() * 6, vx: p.vx * 0.7, vy: p.vy * 0.7, vz: 6, life: 0.34, size: 2.1 + Math.random() * 1.2, c: [4.4, 2.9, 0.8], a: 0.9, hot: 1 }));
     if (p.hp <= MAX_HP / 2) {
       const bad = p.hp < LOW_HP, g = bad ? 0.055 : 0.2;
@@ -279,7 +279,7 @@ export class Effects {
         this.show(FLAME, { x: x - ux * 11.5, y: y - uy * 11.5, z: alt + 1, vx: ux, vy: uy, life: 1, size: 3, long: 15, c: [4.8, 1.5, 0.25], hot: 0.6 }, b.full + (n % 7) * 0.13);
         this.show(GLOW, { x: x - ux * 6, y: y - uy * 6, z: alt + 1, life: 1, size: 13, c: b.owner === mine ? [2.4, 1.3, 0.4] : [2.6, 0.6, 0.2], a: 0.5 });
         const count = Math.floor(dt * 72 + Math.random());
-        for (let i = 0; i < count; i++) { const u = Math.random() * dt, g = 0.5 + Math.random() * 0.2; if (flown > 14) this.add(PUFF, { x: x - ux * (14 + v * u), y: y - uy * (14 + v * u), z: alt + 1 + rnd(), wait: -u, vx: ux * 20 + rnd() * 9, vy: uy * 20 + rnd() * 9, vz: rnd() * 6, life: 0.5 + Math.random() * 0.25, size: 1.5, grow: 5.4, drag: 2, a: 0.42, c: [g, g * 0.98, g * 0.96], hot: 0.5 }); }
+        for (let i = 0; i < count; i++) { const u = Math.random() * dt, g = 0.5 + Math.random() * 0.2; if (flown > 14) this.add(PUFF, { x: x - ux * (14 + v * u), y: y - uy * (14 + v * u), z: alt + 1 + rnd(), wait: -u, vx: ux * 20 + rnd() * 9, vy: uy * 20 + rnd() * 9, vz: rnd() * 6, life: 0.5 + Math.random() * 0.25, size: 1.5, grow: 5.4, drag: 2, a: 0.42, c: [g, g * 0.98, g * 0.96], hot: 0.3 }); }
       } else if (b.owner < 0) {
         this.show(STREAK, { x: x - ux * 3, y: y - uy * 3, z: alt + 1, vx: ux, vy: uy, life: 1, size: 2.6 * end, long: 13, c: RED });
         this.show(GLOW, { x, y, z: alt + 1, life: 1, size: 8.5 * end, c: [5.5, 0.9, 0.3], a: 0.8 });
@@ -368,7 +368,7 @@ export class Vapour {
         // The first point sits exactly on the wing, so nothing jumps.
         const j = Math.min(i - 1, l.length - 1), p = j < 0 ? { x, y, z, a: strong, at: time } : l[j], a = j <= 0 ? { x, y, z } : l[j - 1], b = l[Math.min(j + 1, l.length - 1)];
         let wx = a.x - b.x, wy = a.y - b.y, wz = a.z - b.z; const m = Math.hypot(wx, wy, wz) || 1; wx /= m; wy /= m; wz /= m;
-        const age = Math.min(1, (time - p.at) / AGE), al = p.a * (1 - age) ** 1.6 * Math.min(1, age * 14), w = 0.32 + age * 1.15;
+        const age = Math.min(1, (time - p.at) / AGE), al = p.a * (1 - age) ** 1.6 * Math.min(1, age * 14), w = 0.24 + age * 0.85;
         for (let e = 0; e < 2; e++) {
           const o = ((k * POINTS + i) * 2 + e) * 3;
           this.pos[o] = p.x; this.pos[o + 1] = p.z; this.pos[o + 2] = p.y; this.way[o] = wx; this.way[o + 1] = wz; this.way[o + 2] = wy;
