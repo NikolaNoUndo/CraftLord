@@ -1,6 +1,6 @@
-// Clouds of the HD view. The sea of clouds round the map is one baked surface:
-// towers and valleys, with rounded puffs pushed out of it at several sizes.
-// Sun shadows and soft occlusion are worked out once, so drawing stays cheap.
+// Clouds of the HD view. Round the map lies a low, puffy sea of clouds, and out of
+// it rise cumulus towers, each one melted together from balls. Sun shadows and
+// soft occlusion are worked out once, so drawing stays cheap.
 import * as THREE from 'three';
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { WORLD } from '../../sim/config';
@@ -32,97 +32,160 @@ function puffs(x: number, y: number, z: number) {
   return Math.sqrt(best);
 }
 
-/** The ring of clouds, cut in pieces so that what is off screen costs nothing. */
+type Ball = [number, number, number, number];
+/** Balls melted together, seen from a point inside: distance to the skin along direction d. */
+function skin(balls: Ball[], d: THREE.Vector3, crisp: boolean) {
+  let sum = 0;
+  for (let i = 0; i < balls.length; i++) {
+    const c = balls[i], x = c[0], y = c[1], z = c[2], b = d.x * x + d.y * y + d.z * z, e = b * b - x * x - y * y - z * z + c[3] * c[3];
+    if (e > 0) { const t = b + Math.sqrt(e), t2 = t * t, t6 = t2 * t2 * t2; if (t > 0) sum += crisp ? t6 * t6 : t6; }
+  }
+  return sum ** (crisp ? 1 / 12 : 1 / 6);
+}
+const globe = (detail: number) => mergeVertices(new THREE.IcosahedronGeometry(1, detail).deleteAttribute('uv').deleteAttribute('normal'));
+
+/** The clouds round the map, in pieces so that what is off screen costs nothing.
+ *  `mist` is the thin edge that spills over the land, `sea` is everything solid. */
 export function cloudSea(land: (x: number, y: number) => number) {
-  const REACH = 2100, IN = -100, at: number[] = [];
-  for (let x = -REACH; x < WORLD + REACH;) { at.push(x); const o = Math.max(-x, x - WORLD); x += o > 420 ? 12 + (o - 420) * 0.035 : o > IN ? 8 : 10; }
-  const N = at.length, H = new Float32Array(N * N), O = new Float32Array(N * N), T = new Float32Array(N * N), step = 4;
-  const slot = new Uint16Array(Math.ceil((WORLD + 2 * REACH) / step) + 2);
-  for (let i = 0, k = 0; i < slot.length; i++) { while (k < N - 2 && at[k + 1] <= i * step - REACH) k++; slot[i] = k; }
-  const cell = (v: number) => { let k = slot[Math.max(0, Math.min(slot.length - 1, Math.floor((v + REACH) / step)))]; if (k < N - 2 && at[k + 1] <= v) k++; return k; };
-  const height = (x: number, z: number) => {
-    const i = cell(x), j = cell(z), u = Math.min(1, Math.max(0, (x - at[i]) / (at[i + 1] - at[i]))), v = Math.min(1, Math.max(0, (z - at[j]) / (at[j + 1] - at[j]))), n = j * N + i;
-    return (H[n] * (1 - u) + H[n + 1] * u) * (1 - v) + (H[n + N] * (1 - u) + H[n + N + 1] * u) * v;
+  const REACH = 2100, IN = -110, at: number[] = [];
+  for (let x = -REACH; x < WORLD + REACH;) { at.push(x); const o = Math.max(-x, x - WORLD); x += o > 300 ? 12 + (o - 300) * 0.06 : o > IN ? 11 : 17; }
+  const N = at.length, P = new Float32Array(N * N * 3), O = new Float32Array(N * N), edge = (v: number) => Math.min(WORLD, Math.max(0, v));
+  const outside = (x: number, z: number) => { const a = Math.max(-x, x - WORLD), b = Math.max(-z, z - WORLD); return a > 0 && b > 0 ? Math.hypot(a, b) : Math.max(a, b); };
+  // 1. The low sea: long swells with valleys between them, and puffs on top.
+  const swell = (x: number, z: number) => {
+    const o = outside(x, z), s = rough(x / 230 + 40, z / 230 + 11), near = 14 + 58 * s + puffs(x / 125, 0.5, z / 125) * 36, deep = -95 + 190 * s + puffs(x / 190, 0.5, z / 190) * 62;
+    return (o < 40 ? Math.max(0, land(edge(x), edge(z))) * (1 - smooth(-10, 40, o)) : 0) + mix(-9, mix(near, deep, smooth(120, 420, o)), smooth(IN, 75, o));
   };
-  // 1. Towers and valleys. Close to the map they stay below the planes.
   for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
-    const n = j * N + i, x = at[i], z = at[j], dx = Math.max(-x, x - WORLD), dz = Math.max(-z, z - WORLD), o = dx > 0 && dz > 0 ? Math.hypot(dx, dz) : Math.max(dx, dz);
-    O[n] = o;
-    if (o < IN - 60) { H[n] = -40; continue; }
-    const t = smooth(0.46, 0.76, rough(x / 430 + 3.3, z / 430 + 1.7)), s = rough(x / 170 + 40, z / 170 + 11), e = smooth(IN, 60, o), far = smooth(130, 460, o), out = 1 - 0.6 * smooth(1300, 2000, o);
-    const big = puffs(x / 165, 0.5, z / 165);
-    const near = 22 + 46 * s + 62 * t + big * 42, deep = -88 + 120 * s + (235 * t + big * (38 + 85 * t)) * out;
-    T[n] = t;
-    H[n] = (o < 40 ? Math.max(0, land(Math.min(WORLD, Math.max(0, x)), Math.min(WORLD, Math.max(0, z)))) * (1 - smooth(-10, 40, o)) : 0) + mix(-9, mix(near, deep, far), e);
-  }
-  // 2. Puffs pushed out along the surface.
-  const P = new Float32Array(N * N * 3), K = new Float32Array(N * N * 3), hx = SUN.x / Math.hypot(SUN.x, SUN.z), hz = SUN.z / Math.hypot(SUN.x, SUN.z), rise = SUN.y / Math.hypot(SUN.x, SUN.z);
-  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
-    const n = j * N + i, x = at[i], z = at[j], y = H[n], o = O[n];
-    P[n * 3] = x; P[n * 3 + 1] = y; P[n * 3 + 2] = z;
+    const n = j * N + i, x = at[i], z = at[j], o = O[n] = outside(x, z);
+    P[n * 3] = x; P[n * 3 + 1] = -40; P[n * 3 + 2] = z;
     if (o < IN - 30) continue;
-    const l = Math.max(0, i - 1), r = Math.min(N - 1, i + 1), d = Math.max(0, j - 1), u = Math.min(N - 1, j + 1);
-    const gx = -(H[j * N + r] - H[j * N + l]) / (at[r] - at[l]), gz = -(H[u * N + i] - H[d * N + i]) / (at[u] - at[d]), g = 1 / Math.hypot(gx, 1, gz);
-    const a = puffs(x / 74, y / 74, z / 74), b = puffs(x / 31 + 9, y / 31, z / 31), e = smooth(IN, 50, o), fine = 1 - smooth(500, 1100, o);
-    const push = (a * 34 + b * 13 * fine) * e;
-    P[n * 3] += gx * g * push; P[n * 3 + 1] += g * push * 0.9; P[n * 3 + 2] += gz * g * push;
-    // 3. Light: how open the spot is, and how much sun gets there.
-    const px = P[n * 3], py = P[n * 3 + 1], pz = P[n * 3 + 2];
-    let dark = 0, sun = 1;
-    for (let q = 0; q < 8; q++) { const c = Math.cos(q * 0.785), s = Math.sin(q * 0.785); dark += Math.min(1, Math.max(0, (height(px + c * 55, pz + s * 55) + 14 - py) / 60)) + Math.min(1, Math.max(0, (height(px + c * 150, pz + s * 150) - py) / 170)); }
-    for (let t = 22; t < 620 && sun > 0; t *= 1.28) sun = Math.min(sun, (py + rise * t - height(px + hx * t, pz + hz * t) - 14) / (t * 0.3) + 0.55);
-    K[n * 3] = (1 - dark / 16 * 0.95) * (0.55 + 0.45 * Math.min(1, a * 0.75 + b * 0.4));
-    K[n * 3 + 1] = Math.max(0, sun);
-    K[n * 3 + 2] = smooth(IN + 12, 6, o + (rough(x / 50, z / 50) - 0.5) * 95);
+    const y = swell(x, z), gx = (y - swell(x + 6, z)) / 6, gz = (y - swell(x, z + 6)) / 6, g = 1 / Math.hypot(gx, 1, gz);
+    const push = (puffs(x / 78, y / 78, z / 78) * 36 + puffs(x / 34 + 9, y / 34, z / 34) * 14 * (1 - smooth(350, 700, o))) * smooth(IN, 90, o) * g;
+    P[n * 3] += gx * push; P[n * 3 + 1] = y + push; P[n * 3 + 2] += gz * push;
   }
-  const pos = new THREE.BufferAttribute(P, 3), light = new THREE.BufferAttribute(K, 3), all: number[] = [], bits: number[][] = [], M = 9;
-  for (let j = 0; j < N - 1; j++) for (let i = 0; i < N - 1; i++) {
-    const a = j * N + i, d = a + N;
-    if (Math.max(O[a], O[a + 1], O[d], O[d + 1]) < IN + 5) continue;
-    const l = (bits[Math.floor(j / N * M) * M + Math.floor(i / N * M)] ??= []);
-    // The shorter diagonal keeps round shapes round.
-    const q = Math.abs(P[a * 3 + 1] - P[d * 3 + 4]) < Math.abs(P[a * 3 + 4] - P[d * 3 + 1]) ? [a, d, d + 1, a, d + 1, a + 1] : [a, d, a + 1, a + 1, d, d + 1];
-    for (const v of q) { l.push(v); all.push(v); }
+  // 2. Towers in rows, the tall ones further out. Near the map they stay below the planes.
+  const towers: { p: Float32Array; index: ArrayLike<number> }[] = [], fine = globe(17), rude = globe(12), d = new THREE.Vector3();
+  for (const [out, gap, wide, tall, keep, ball] of [[185, 390, 118, 165, 0.7, fine], [560, 560, 215, 330, 0.72, fine], [1010, 720, 270, 430, 0.8, rude], [1560, 980, 330, 470, 0.85, rude]] as [number, number, number, number, number, THREE.BufferGeometry][]) {
+    const round = WORLD * 4 + Math.PI * 2 * out, count = Math.round(round / gap);
+    for (let c = 0; c < count; c++) {
+      const r = (i: number) => DICE[(out * 31 + c * 57 + i * 7) & 4095];
+      if (r(0) > keep) continue;
+      // Walk along a square with round corners.
+      const far = out + (r(1) - 0.35) * wide * 0.7, part = (WORLD + Math.PI / 2 * out), go = ((c + r(2) * 0.8) / count) * round, side = Math.floor(go / part) % 4, l = go % part, turn = Math.max(0, l - WORLD) / out;
+      const u = Math.min(l, WORLD) + Math.sin(turn) * far, v = -Math.cos(turn) * far, h = WORLD / 2, ca = [1, 0, -1, 0][side], sa = [0, 1, 0, -1][side];
+      const cx = h + (u - h) * ca - (v - h) * sa, cz = h + (u - h) * sa + (v - h) * ca;
+      const R = wide * (0.72 + r(3) * 0.5), T = tall * (0.5 + r(4) * 0.62), balls: Ball[] = [[0, 0, 0, R * 0.55]], spin = r(5) * 6;
+      for (let k = 0; k < 7; k++) { const a = spin + k * 0.9 + r(k + 6) * 0.5, q = R * (0.32 + r(k + 13) * 0.16); balls.push([Math.cos(a) * R * 0.62, -T * 0.12 + r(k + 20) * T * 0.16, Math.sin(a) * R * 0.62, q]); }
+      const lx = (r(27) - 0.5) * R * 0.5, lz = (r(28) - 0.5) * R * 0.5;
+      for (let k = 0; k < 4; k++) { const a = spin * 2 + k * 1.57 + r(k + 29) * 0.8; balls.push([lx + Math.cos(a) * R * 0.32, T * (0.2 + r(k + 33) * 0.2), lz + Math.sin(a) * R * 0.32, R * (0.27 + r(k + 37) * 0.14)]); }
+      for (let k = 0; k < 3; k++) { const a = spin * 3 + k * 2.1; balls.push([lx * 1.5 + Math.cos(a) * R * 0.15, T * (0.46 + k * 0.1), lz * 1.5 + Math.sin(a) * R * 0.15, R * (0.3 - k * 0.035)]); }
+      const src = ball.attributes.position, p = new Float32Array(src.count * 3), low = T * 0.28 - 10, big = 30 + R * 0.2;
+      for (let i = 0; i < src.count; i++) {
+        d.fromBufferAttribute(src, i).normalize();
+        const s = skin(balls, d, true), x = cx + d.x * s, y = low + d.y * s, z = cz + d.z * s;
+        const q = s * 0.93 + puffs(x / big, y / big, z / big) * big * 0.42 + puffs(x / 33 + 5, y / 33, z / 33) * (ball === fine ? 11 : 5);
+        p[i * 3] = cx + d.x * q; p[i * 3 + 1] = low + d.y * q; p[i * 3 + 2] = cz + d.z * q;
+      }
+      const top = p.reduce((m, v, i) => (i % 3 === 1 && v > m ? v : m), 0), cap = far - R < 300 ? 222 : 1e9;
+      if (top > cap) for (let i = 1; i < p.length; i += 3) if (p[i] > 0) p[i] *= cap / top;
+      towers.push({ p, index: ball.index!.array });
+    }
   }
-  const whole = new THREE.BufferGeometry(); whole.setAttribute('position', pos); whole.setIndex(all); whole.computeVertexNormals();
-  return bits.filter(Boolean).map((l) => {
+  // 3. Light. A coarse map of the cloud tops tells how open a spot is and how much sun gets there.
+  const CELL = 18, W = Math.ceil((WORLD + 2 * REACH) / CELL) + 1, tops = new Float32Array(W * W).fill(-60), slot = (v: number) => Math.max(0, Math.min(W - 1, Math.round((v + REACH) / CELL)));
+  const raise = (p: Float32Array) => { for (let i = 0; i < p.length; i += 3) { const n = slot(p[i + 2]) * W + slot(p[i]); if (p[i + 1] > tops[n]) tops[n] = p[i + 1]; } };
+  raise(P); for (const t of towers) raise(t.p);
+  const height = (x: number, z: number) => {
+    const u = Math.max(0, Math.min(W - 1.01, (x + REACH) / CELL)), v = Math.max(0, Math.min(W - 1.01, (z + REACH) / CELL)), i = Math.floor(u), j = Math.floor(v), a = u - i, b = v - j, n = j * W + i;
+    return (tops[n] * (1 - a) + tops[n + 1] * a) * (1 - b) + (tops[n + W] * (1 - a) + tops[n + W + 1] * a) * b;
+  };
+  const flat = Math.hypot(SUN.x, SUN.z), hx = SUN.x / flat, hz = SUN.z / flat, rise = SUN.y / flat, ring = Array.from({ length: 8 }, (_, q) => [Math.cos(q * 0.785), Math.sin(q * 0.785)]);
+  const lightUp = (p: Float32Array, thick: (i: number) => number) => {
+    const K = new Float32Array(p.length);
+    for (let i = 0; i < p.length; i += 3) {
+      const x = p[i], y = p[i + 1], z = p[i + 2], solid = thick(i / 3);
+      if (solid < 0) continue;
+      let dark = 0, sun = 1;
+      for (let q = 0; q < 8; q += 2) { const c = ring[q][0], s = ring[q][1], c2 = ring[q + 1][0], s2 = ring[q + 1][1]; dark += Math.min(1, Math.max(0, (height(x + c * 50, z + s * 50) - y) / 70)) + Math.min(1, Math.max(0, (height(x + c2 * 150, z + s2 * 150) - y) / 190)); }
+      for (let t = 30; t < 700 && sun > 0; t *= 1.45) sun = Math.min(sun, (y + rise * t - height(x + hx * t, z + hz * t)) / (t * 0.35) + 0.6);
+      K[i] = (1 - dark / 8) * (0.5 + 0.5 * Math.min(1, puffs(x / 78, y / 78, z / 78) * 0.7 + puffs(x / 34 + 9, y / 34, z / 34) * 0.45));
+      K[i + 1] = Math.max(0, sun);
+      K[i + 2] = solid;
+    }
+    return new THREE.BufferAttribute(K, 3);
+  };
+  const wisps: number[] = [], mist: THREE.BufferGeometry[] = [], sea: THREE.BufferGeometry[] = [];
+  const piece = (pos: THREE.BufferAttribute, nor: THREE.BufferAttribute | THREE.InterleavedBufferAttribute, k: THREE.BufferAttribute, l: number[]) => {
     const g = new THREE.BufferGeometry(), box = new THREE.Box3(), v = new THREE.Vector3();
-    g.setAttribute('position', pos); g.setAttribute('normal', whole.attributes.normal); g.setAttribute('k', light); g.setIndex(l);
+    g.setAttribute('position', pos); g.setAttribute('normal', nor); g.setAttribute('k', k); g.setIndex(l);
     for (const i of l) box.expandByPoint(v.fromBufferAttribute(pos, i));
     g.boundingBox = box; g.boundingSphere = box.getBoundingSphere(new THREE.Sphere());
     return g;
-  });
+  };
+  const wisp = (p: Float32Array, k: ArrayLike<number>, i: number, size: number) => { wisps.push(p[i * 3], p[i * 3 + 1], p[i * 3 + 2], size, k[i * 3], k[i * 3 + 1], i % 97); };
+  let low: ArrayLike<number>;
+  const curve = (pos: THREE.BufferAttribute, l: ArrayLike<number>) => { const g = new THREE.BufferGeometry(); g.setAttribute('position', pos); g.setIndex(new THREE.BufferAttribute(Uint32Array.from(l), 1)); g.computeVertexNormals(); return g.attributes.normal; };
+  {
+    const k = lightUp(P, (n) => (O[n] < IN - 15 ? -1 : smooth(IN + 10, -28, O[n] + (rough(P[n * 3] / 55, P[n * 3 + 2] / 55) - 0.5) * 80 * smooth(0, -30, O[n])))), all: number[] = [], thin: number[][] = [], bits: number[][] = [], M = 9;
+    for (let j = 0; j < N - 1; j++) for (let i = 0; i < N - 1; i++) {
+      const a = j * N + i, e = a + N, o = Math.max(O[a], O[a + 1], O[e], O[e + 1]);
+      if (o < IN + 5) continue;
+      const y = (n: number) => P[n * 3 + 1], q = Math.abs(y(a) - y(e + 1)) < Math.abs(y(a + 1) - y(e)) ? [a, e, e + 1, a, e + 1, a + 1] : [a, e, a + 1, a + 1, e, e + 1];
+      const l = ((Math.min(O[a], O[a + 1], O[e], O[e + 1]) < 95 ? thin : bits)[Math.floor(j / N * M) * M + Math.floor(i / N * M)] ??= []);
+      for (const v of q) { l.push(v); all.push(v); }
+    }
+    const pos = new THREE.BufferAttribute(P, 3), nor = curve(pos, all);
+    low = k.array;
+    for (const l of thin.filter(Boolean)) mist.push(piece(pos, nor, k, l));
+    for (const l of bits.filter(Boolean)) sea.push(piece(pos, nor, k, l));
+  }
+  for (const t of towers) {
+    const pos = new THREE.BufferAttribute(t.p, 3), l: number[] = [], under = (n: number) => t.p[n * 3 + 1] < -40;
+    for (let i = 0; i < t.index.length; i += 3) { const a = t.index[i], b = t.index[i + 1], c = t.index[i + 2]; if (!(under(a) && under(b) && under(c))) l.push(a, b, c); }
+    const k = lightUp(t.p, () => 1), tall = t.p.reduce((m, v, i) => (i % 3 === 1 && v > m ? v : m), 0);
+    sea.push(piece(pos, curve(pos, t.index), k, l));
+    for (let q = 0, n = 0; q < 60 && n < 5; q++) { const i = Math.floor(DICE[(l.length + q * 11) & 4095] * t.p.length / 3); if (t.p[i * 3 + 1] > tall * 0.45) { wisp(t.p, k.array, i, 48 + tall * 0.16); n++; } }
+  }
+  for (let n = 0; n < WORLD / 16; n++) { const i = Math.floor(DICE[n * 3 & 4095] * N) + Math.floor(DICE[n * 3 + 1 & 4095] * N) * N; if (O[i] > 20 && O[i] < 900) wisp(P, low!, i, 46 + Math.min(1, O[i] / 500) * 40); }
+  return { mist, sea, wisps };
 }
 
 /** One small cumulus: a few balls melted together, flat below, puffy on top. */
 export function cloud(seed: number) {
   const r = (i: number) => DICE[(seed * 97 + i * 13) & 4095];
-  const balls = [[0, 3, 0, 16], [21, 0, 3 + r(1) * 5, 12], [-21, 0, -2 - r(2) * 6, 13], [9, 1, 14, 11], [-8, 1, -13, 12], [5 + r(3) * 6, 12, -4, 11.5], [-9, 9, 5 * r(4), 11], [33 * (r(5) > 0.5 ? 1 : -1), -2, 4, 7.5]];
-  const g = mergeVertices(new THREE.IcosahedronGeometry(1, 20).deleteAttribute('uv').deleteAttribute('normal')), pos = g.attributes.position, d = new THREE.Vector3(), K = new Float32Array(pos.count * 3);
+  const balls: Ball[] = [[0, 3, 0, 16], [21, 0, 3 + r(1) * 5, 12], [-21, 0, -2 - r(2) * 6, 13], [9, 1, 14, 11], [-8, 1, -13, 12], [5 + r(3) * 6, 12, -4, 11.5], [-9, 9, 5 * r(4), 11], [33 * (r(5) > 0.5 ? 1 : -1), -2, 4, 7.5]];
+  const g = globe(13), pos = g.attributes.position, d = new THREE.Vector3(), K = new Float32Array(pos.count * 3);
   for (let i = 0; i < pos.count; i++) {
     d.fromBufferAttribute(pos, i).normalize();
-    let sum = 0;
-    for (const [x, y, z, q] of balls) { const b = d.x * x + d.y * y + d.z * z, e = b * b - x * x - y * y - z * z + q * q; if (e > 0) { const t = b + Math.sqrt(e); if (t > 0) sum += t ** 7; } }
-    const s = sum ** (1 / 7), x = d.x * s, y = d.y * s, z = d.z * s, a = puffs(x / 15 + seed * 5, y / 15, z / 15), b = puffs(x / 7 + 30, y / 7, z / 7), p = s * 0.86 + a * 6.5 + b * 2;
+    const s = skin(balls, d, false), x = d.x * s, y = d.y * s, z = d.z * s, a = puffs(x / 17 + seed * 5, y / 17, z / 17), p = s * 0.9 + a * 4.5;
     pos.setXYZ(i, d.x * p, d.y * p * (d.y < 0 ? 0.55 : 1), d.z * p);
-    K.set([(0.6 + 0.4 * Math.min(1, a * 0.8 + b * 0.35)) * (0.72 + 0.28 * smooth(-10, 14, y)), smooth(-16, 8, y + (x * SUN.x + z * SUN.z) * 0.5), 1], i * 3);
+    K.set([(0.6 + 0.4 * Math.min(1, a)) * (0.72 + 0.28 * smooth(-10, 14, y)), smooth(-16, 8, y + (x * SUN.x + z * SUN.z) * 0.5), 1], i * 3);
   }
   g.setAttribute('k', new THREE.BufferAttribute(K, 3));
   g.computeVertexNormals();
   return g;
 }
 
+export function wispQuads(w: number[]) {
+  const g = new THREE.InstancedBufferGeometry(), data = new THREE.InstancedInterleavedBuffer(new Float32Array(w), 7);
+  g.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0], 3)); g.setIndex([0, 1, 2, 0, 2, 3]);
+  g.setAttribute('spot', new THREE.InterleavedBufferAttribute(data, 4, 0)); g.setAttribute('tone', new THREE.InterleavedBufferAttribute(data, 3, 4));
+  g.instanceCount = w.length / 7;
+  return g;
+}
+
 /** Fine puffs for the shader: slope in red and green, height in blue. Repeats. */
 function puffMap() {
-  const S = 256, h = new Float32Array(S * S), d = new Uint8Array(S * S * 4);
-  for (const [n, amp] of [[5, 0.56], [12, 0.29], [27, 0.15]]) for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+  const S = 128, h = new Float32Array(S * S), d = new Uint8Array(S * S * 4);
+  for (const [n, amp] of [[4, 0.62], [9, 0.38]]) for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
     const u = x / S * n, v = y / S * n, a = Math.floor(u), b = Math.floor(v);
     let best = 0;
     for (let i = a - 1; i <= a + 1; i++) for (let j = b - 1; j <= b + 1; j++) { const k = dice((i + n) % n, n, (j + n) % n), r = 0.62 + DICE[k + 2] * 0.36, dx = u - i - DICE[k], dy = v - j - DICE[k + 1], q = 1 - (dx * dx + dy * dy) / (r * r); if (q > best) best = q; }
     h[y * S + x] += Math.sqrt(best) * amp;
   }
   for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
-    const i = y * S + x, sx = h[y * S + ((x + 1) & 255)] - h[y * S + ((x + 255) & 255)], sy = h[((y + 1) & 255) * S + x] - h[((y + 255) & 255) * S + x];
+    const i = y * S + x, sx = h[y * S + ((x + 1) & 127)] - h[y * S + ((x + 127) & 127)], sy = h[((y + 1) & 127) * S + x] - h[((y + 127) & 127) * S + x];
     d.set([128 + Math.max(-1, Math.min(1, sx * 5)) * 127, 128 + Math.max(-1, Math.min(1, sy * 5)) * 127, h[i] * 255, 255], i * 4);
   }
   const t = new THREE.DataTexture(d, S, S);
@@ -130,33 +193,39 @@ function puffMap() {
   return { value: t };
 }
 
-const ABYSS = L('#5c9bd9');
-/** Looks: `sea` is solid with dissolving edges, `lone` is thin and see-through, `floor` is what shines up from below. */
+const ABYSS = L('#5592d6');
+// Blue-lavender below and in the folds, sky blue where it is open, a breath of rose, then warm white in the sun.
+const TINT = `vec3 tint(float lit,float open,float ao){ vec3 c=mix(${L('#5a70c4')},${L('#9cc3f3')},open)*mix(.5,.86,ao);
+  c=mix(c,${L('#e9d3df')}*.86,smoothstep(.04,.42,lit)*.8); return mix(c,${L('#fff8ef')}*1.02,smoothstep(.3,.92,lit)); }`;
+/** Looks: `sea` is solid with dissolving edges, `mist` is its thin rim over the land,
+ *  `lone` is a see-through single cloud, `floor` is what shines up from below. */
 export function cloudMaterials() {
   const all = { ...uniforms, puffs: puffMap() };
-  const paint = (lone: boolean) => new THREE.ShaderMaterial({
-    uniforms: all, transparent: lone, depthWrite: !lone, alphaToCoverage: !lone,
-    vertexShader: `attribute vec3 k; varying vec3 n,wp,kk; uniform float uTime; void main(){ kk=k; vec4 p=modelMatrix*vec4(position,1.); n=mat3(modelMatrix)*normal;
-      p.xyz+=normalize(n)*k.z*${lone ? '.6' : '1.'}*(sin(uTime*.42+dot(p.xyz,vec3(.031,.04,.023)))*2.+sin(uTime*.27-dot(p.xyz,vec3(.013,.02,-.017)))*3.);
+  const paint = (kind: 'sea' | 'mist' | 'lone') => new THREE.ShaderMaterial({
+    uniforms: all, transparent: kind !== 'sea', depthWrite: kind !== 'lone', alphaToCoverage: kind === 'sea',
+    vertexShader: `attribute vec3 k; varying vec3 n,wp,kk,at; uniform float uTime; void main(){ kk=k; vec4 p=modelMatrix*vec4(position,1.); n=mat3(modelMatrix)*normal; at=mat3(modelMatrix)*(position*vec3(1.,2.4,1.6));
+      p.xyz+=normalize(n)*k.z*${kind === 'lone' ? '.5' : '1.'}*(sin(uTime*.42+dot(p.xyz,vec3(.031,.04,.023)))*2.+sin(uTime*.27-dot(p.xyz,vec3(.013,.02,-.017)))*3.);
       wp=p.xyz; gl_Position=projectionMatrix*viewMatrix*p; }`,
-    fragmentShader: `${GLSL} uniform sampler2D puffs; varying vec3 n,wp,kk;
+    fragmentShader: `${GLSL} uniform sampler2D puffs; varying vec3 n,wp,kk,at; ${TINT}
       vec4 tri(vec3 p,vec3 w,out vec3 s){ vec4 a=texture2D(puffs,p.zy),b=texture2D(puffs,p.xz),c=texture2D(puffs,p.xy); vec2 x=a.xy*2.-1.,y=b.xy*2.-1.,z=c.xy*2.-1.;
         s=vec3(0.,x.y,x.x)*w.x+vec3(y.x,0.,y.y)*w.y+vec3(z.x,z.y,0.)*w.z; return a*w.x+b*w.y+c*w.z; }
       void main(){ vec3 wv=wp-cameraPosition; float len=length(wv); vec3 v=wv/len, g=normalize(n), s1,s2;
         vec3 w=abs(g)*abs(g)*abs(g); w/=w.x+w.y+w.z;
-        float h1=tri(wp/${lone ? '62.' : '165.'}+uTime*vec3(.0035,-.002,.0025),w,s1).b, h2=tri(wp/${lone ? '27.' : '58.'}-uTime*vec3(.004,.005,-.003),w,s2).b, h=h1*.62+h2*.38;
-        vec3 N=normalize(g-s1*.85-s2*.5);
-        float face=max(dot(-v,g),0.), rim=1.-face, up=N.y*.5+.5, ao=kk.x*mix(.7,1.08,smoothstep(.15,.75,h));
-        float lit=smoothstep(-.3,.95,dot(N,uSun))*mix(.12,1.,smoothstep(0.,1.,kk.y));
-        vec3 amb=mix(${L('#8b93cc')},${L('#bcd6f7')},up*.75+.25*smoothstep(0.,220.,wp.y))*mix(.5,1.,ao);
-        vec3 c=amb*.62+${L('#fff0d8')}*lit*mix(.62,.86,ao);
+        float h1=tri(wp/${kind === 'lone' ? '95.' : '210.'}+uTime*vec3(.0035,-.002,.0025),w,s1).b, h2=tri(wp/${kind === 'lone' ? '41.' : '77.'}-uTime*vec3(.004,.005,-.003),w,s2).b, h=h1*.62+h2*.38;
+        vec3 N=normalize(g-s1*.32-s2*.12);
+        float face=max(dot(-v,g),0.), rim=1.-face, up=N.y*.5+.5, ao=kk.x*mix(.78,1.1,smoothstep(.2,.8,h)), high=smoothstep(-20.,330.,wp.y);
+        float lit=smoothstep(-.3,1.02,dot(N,uSun))*smoothstep(0.,1.,kk.y); lit*=mix(.55,1.,smoothstep(.15,.8,ao));
+        vec3 c=tint(lit,clamp(up*.55+high*.4,0.,1.),smoothstep(.15,.95,ao));
+        c=mix(c,tint(.38+.25*kk.y,.8,.8),smoothstep(.5,1.,rim)*.45); // edges melt
         // Silver lining: light shines through the thin edge towards the sun.
-        float to=max(dot(normalize(v.xz),normalize(uSun.xz)),0.); c+=${L('#ffe2b4')}*to*to*rim*rim*rim*(.25+.55*kk.y);
-        ${lone ? '' : `vec2 q=abs(wp.xz-${(WORLD / 2).toFixed(1)})-${(WORLD / 2).toFixed(1)}; c=mix(c,${ABYSS},smoothstep(48.,${FLOOR.toFixed(1)},wp.y+h*18.)*smoothstep(40.,260.,max(q.x,q.y))*.92);`}
-        float fd=len*uHaze; c=mix(c,sky(v),(1.-exp(-fd*fd*fd*1.6))*.8);
-        ${lone ? `gl_FragColor=vec4(c,smoothstep(.12,.8,face+(h-.5)*.55)*.8);`
-    : `float ign=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))));
-        gl_FragColor=vec4(c,smoothstep(.02,.34,face+(h-.5)*.4)*smoothstep(.05,.75,kk.z+(h-.5)*.7*(1.-kk.z))+(ign-.5)*.22);`} }`,
+        float to=max(dot(normalize(v.xz),normalize(uSun.xz)),0.); c+=${L('#ffe2b4')}*to*to*rim*rim*rim*(.15+.6*kk.y);
+        ${kind === 'lone' ? '' : `vec2 q=abs(wp.xz-${(WORLD / 2).toFixed(1)})-${(WORLD / 2).toFixed(1)}; c=mix(c,${ABYSS},smoothstep(52.,-34.,wp.y+h*18.)*smoothstep(60.,300.,max(q.x,q.y))*.85);`}
+        float fd=len*uHaze; c=mix(c,sky(v),(1.-exp(-fd*fd*fd*1.6))*.85);
+        ${{
+    sea: `float ign=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715)))); gl_FragColor=vec4(c,smoothstep(.0,.36,face+(h-.5)*.3)+(ign-.5)*.2);`,
+    mist: `gl_FragColor=vec4(c,smoothstep(.03,.8,kk.z+(h-.5)*.8*(1.-kk.z)));`,
+    lone: `gl_FragColor=vec4(c*1.06,smoothstep(.05,.95,dot(-v,normalize(at))+(fbm(wp.xz/21.+wp.y/27.)-.5)*1.7)*mix(.6,1.,smoothstep(0.,.4,face))*.66);`,
+  }[kind]} }`,
   });
   const floor = new THREE.ShaderMaterial({
     uniforms: all,
@@ -164,5 +233,14 @@ export function cloudMaterials() {
     fragmentShader: `${GLSL} uniform sampler2D puffs; varying vec3 wp; void main(){ vec3 wv=wp-cameraPosition; float len=length(wv), t=fbm(wp.xz/260.+uTime*.006), h=texture2D(puffs,wp.xz/420.+uTime*.0012).b;
       vec3 c=mix(${ABYSS},${L('#cfe2f6')},smoothstep(.42,.85,t+(h-.5)*.4)*.75); float fd=len*uHaze; gl_FragColor=vec4(mix(c,sky(wv/len),(1.-exp(-fd*fd*fd*1.6))*.9),1.); }`,
   });
-  return { sea: paint(false), lone: paint(true), floor };
+  // Soft wisps in front of the solid clouds: they break up hard outlines.
+  const wisp = new THREE.ShaderMaterial({
+    uniforms: all, transparent: true, depthWrite: false,
+    vertexShader: `attribute vec4 spot; attribute vec3 tone; varying vec2 q; varying vec3 t,wp; uniform float uTime; void main(){ q=position.xy; t=tone; vec3 c=spot.xyz+vec3(sin(uTime*.05+tone.z)*14.,sin(uTime*.11+tone.z*2.)*4.,cos(uTime*.04+tone.z)*14.);
+      vec4 v=viewMatrix*vec4(c,1.); v.xyz+=normalize(-v.xyz)*spot.w*1.1; v.xy+=position.xy*spot.w*vec2(1.5,.95); wp=c; gl_Position=projectionMatrix*v; }`,
+    fragmentShader: `${GLSL} varying vec2 q; varying vec3 t,wp; ${TINT} void main(){ float r=length(q); if(r>1.)discard;
+      vec3 wv=wp-cameraPosition; float len=length(wv), f=fbm(q*2.1+t.z*3.7+uTime*.02), a=smoothstep(.95,.1,r+(f-.5)*1.5)*smoothstep(1.,.75,r)*smoothstep(230.,420.,len)*.62;
+      vec3 c=tint(t.y*(.62+.3*q.y+(f-.5)*.4),.75,t.x); float fd=len*uHaze; c=mix(c,sky(wv/len),(1.-exp(-fd*fd*fd*1.6))*.85); gl_FragColor=vec4(c,a); }`,
+  });
+  return { wisp, sea: paint('sea'), mist: paint('mist'), lone: paint('lone'), floor };
 }

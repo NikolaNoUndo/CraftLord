@@ -8,7 +8,7 @@ export const lin = (hex: string) => new THREE.Color(hex).convertSRGBToLinear();
 export const L = (hex: string) => { const c = lin(hex); return `vec3(${c.r.toFixed(4)},${c.g.toFixed(4)},${c.b.toFixed(4)})`; };
 
 export const SUN = new THREE.Vector3(-0.68, 0.62, 0.38).normalize();
-export const uniforms = { uTime: { value: 0 }, uSun: { value: SUN }, uHaze: { value: 1 / 2250 } };
+export const uniforms = { uTime: { value: 0 }, uSun: { value: SUN }, uHaze: { value: 1 / 2600 } };
 
 export const GLSL = /* glsl */ `
   uniform float uTime, uHaze; uniform vec3 uSun;
@@ -21,7 +21,7 @@ export const GLSL = /* glsl */ `
     float s=max(dot(d,uSun),0.), h=clamp(d.y,0.,1.);
     vec3 c=mix(${L('#d3e8f5')},${L('#6db0ec')},smoothstep(0.,.24,h));
     c=mix(c,${L('#1d5fb6')},smoothstep(.12,.85,h));
-    c=mix(c,${L('#8fc0ec')},smoothstep(.0,-.3,d.y));
+    c=mix(c,${L('#7fb7ee')},smoothstep(.0,-.3,d.y));
     float az=max(dot(d.xz,uSun.xz),0.)*1.28;
     return c+${L('#ffd6a0')}*(az*az*az*exp(-abs(d.y)*7.)*.16+pow(s,7.)*.14+pow(s,60.)*.5);
   }

@@ -11,7 +11,7 @@ import { PICKUPS, type PickupKind, type Plane, type Sim } from '../../sim/sim';
 import { type GameMap, LAND } from '../map';
 import { noise } from '../px';
 import { FIRE, JET, MAXP, SPARK, TRAIL, View } from '../view';
-import { FLOOR, cloudMaterials, cloudSea } from './clouds';
+import { FLOOR, cloudMaterials, cloudSea, wispQuads } from './clouds';
 import { GLSL, L, SUN, dress, lin, model, part, uniforms } from './kit';
 import { type Craft, airship, balloon, buildings, cloud, craft, crateBox, crateMaterial, nature, sails, wave } from './models';
 
@@ -24,7 +24,7 @@ const SUN_AXES = [new THREE.Vector3(0, 1, 0).cross(SUN).normalize(), new THREE.V
 export class HdView extends View {
   protected rows = 1300; // full resolution; very dense screens use half
   protected alt = 270;
-  camera = new THREE.PerspectiveCamera(50, 1, 12, 4200);
+  camera = new THREE.PerspectiveCamera(50, 1, 12, 5600);
   private sun = new THREE.DirectionalLight(lin('#ffe3b4'), 5.1);
   private composer: EffectComposer;
   private bloom: UnrealBloomPass;
@@ -86,9 +86,9 @@ export class HdView extends View {
         void main(){ vec2 d=vUv-vec2(.5,.45); float r=length(d); vec3 c=vec3(0.);
           if(rush>.01){ float j=h21(gl_FragCoord.xy); for(int i=0;i<8;i++) c+=texture2D(tDiffuse,vUv-d*rush*.06*smoothstep(.12,.7,r)*(float(i)+j)/8.).rgb; c/=8.;
             vec2 u=d*vec2(aspect,1.); float l=length(u); u/=l; c+=vec3(.8,.92,1.)*smoothstep(.72,.95,vn(u*(34.+l*1.5-uTime*5.)))*smoothstep(.42,.95,l)*rush*.22; } else c=texture2D(tDiffuse,vUv).rgb;
-          c=max(tone(c*1.12),0.); float g=dot(c,vec3(.2126,.7152,.0722)); c=max(mix(vec3(g),c,1.1),0.);
+          c=max(tone(c*1.12),0.); float g=dot(c,vec3(.2126,.7152,.0722)); c=max(mix(vec3(g),c,1.05),0.);
           c=mix(c*12.92,1.055*pow(c,vec3(1./2.4))-.055,step(.0031308,c)); g=clamp(dot(c,vec3(.3,.59,.11)),0.,1.);
-          c=mix(c,c*c*(3.-2.*c),.24); c*=mix(vec3(.94,.99,1.08),vec3(1.025,1.005,.965),smoothstep(.1,.7,g));
+          c=mix(c,c*c*(3.-2.*c),.24); c*=mix(vec3(.94,.99,1.08),vec3(1.012,1.003,.982),smoothstep(.1,.7,g));
           c*=1.-.2*smoothstep(.45,1.1,length(d*vec2(min(aspect,1.6)*.8,1.)));
           gl_FragColor=vec4(c+(h21(gl_FragCoord.xy+.5)-.5)/255.,1.); }`,
     }));
@@ -139,7 +139,7 @@ export class HdView extends View {
     const p = new THREE.PMREMGenerator(this.gl);
     this.scene.environment = p.fromScene(env, 0, 1, 200).texture;
     p.dispose();
-    const far = dome.clone(); far.scale.setScalar(34); far.renderOrder = -10;
+    const far = dome.clone(); far.scale.setScalar(50); far.renderOrder = -10;
     far.onBeforeRender = (_r, _s, cam) => { far.position.setFromMatrixPosition(cam.matrixWorld); far.updateMatrixWorld(); far.modelViewMatrix.multiplyMatrices(cam.matrixWorldInverse, far.matrixWorld); };
     far.frustumCulled = false;
     this.scene.add(far);
@@ -265,17 +265,23 @@ export class HdView extends View {
   }
 
   private addClouds(map: GameMap) {
-    const { sea, lone, floor } = cloudMaterials(), g = [0, 1, 2].map(cloud);
+    const { sea, mist, lone, floor, wisp } = cloudMaterials(), g = [0, 1, 2].map(cloud);
     // Thin single clouds between the planes and the land.
-    for (let k = 0; k < 10; k++) {
+    const many = Math.round((WORLD / 610) ** 2);
+    for (let k = 0; k < many; k++) {
       const c = new THREE.Mesh(g[k % 3], lone), s = 0.8 + ((k * 0.37) % 1) * 0.75;
-      c.position.set(((k * 0.618 + 0.1) % 1) * WORLD, 112 + (k % 3) * 26, ((k + 0.5) / 10) * WORLD);
+      c.position.set(((k * 0.618 + 0.1) % 1) * WORLD, 112 + (k % 3) * 26, ((k + 0.5) / many) * WORLD);
       c.scale.set(s * 1.15, s, s); c.rotation.y = k * 2.4; c.renderOrder = 1;
       this.clouds.add(c);
     }
     this.scene.add(this.clouds);
-    for (const piece of cloudSea((x, y) => map.height(x, y) * 1.15)) this.scene.add(new THREE.Mesh(piece, sea));
-    const below = new THREE.Mesh(new THREE.PlaneGeometry(9000, 9000).rotateX(-Math.PI / 2), floor);
+    const bank = cloudSea((x, y) => map.height(x, y) * 1.15);
+    for (const piece of bank.sea) this.scene.add(new THREE.Mesh(piece, sea));
+    for (const piece of bank.mist) this.scene.add(new THREE.Mesh(piece, mist));
+    const soft = new THREE.Mesh(wispQuads(bank.wisps), wisp);
+    soft.frustumCulled = false; soft.renderOrder = 2;
+    this.scene.add(soft);
+    const below = new THREE.Mesh(new THREE.PlaneGeometry(WORLD * 6, WORLD * 6).rotateX(-Math.PI / 2), floor);
     below.position.set(WORLD / 2, FLOOR, WORLD / 2);
     this.scene.add(below);
   }
