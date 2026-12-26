@@ -8,7 +8,7 @@ import { type GameMap, LAND } from './map';
 import { noise } from './px';
 import { pixelTexture } from './scene';
 import { crateFace, face } from './sprites';
-import { ALT, MAXP, View } from './view';
+import { MAXP, View } from './view';
 
 const SKY = '#ffc6a0';
 const PAINT = [
@@ -79,6 +79,7 @@ interface Craft { root: THREE.Group; tilt: THREE.Group; prop: THREE.Object3D; ma
 
 export class PolyView extends View {
   protected rows = 380;
+  protected alt = 150; // high above the hills and treetops
   camera = new THREE.PerspectiveCamera(52, 1, 8, 2600);
   private sun = new THREE.DirectionalLight('#ffeccc', 1.75);
   private crafts: Craft[] = [];
@@ -95,11 +96,11 @@ export class PolyView extends View {
     super(gl);
     gl.shadowMap.type = THREE.BasicShadowMap; // hard edges fit the style
     this.scene.background = new THREE.Color(SKY);
-    this.scene.fog = new THREE.Fog(SKY, 380, 1050);
+    this.scene.fog = new THREE.Fog(SKY, 520, 1350);
     this.scene.add(new THREE.HemisphereLight('#ffe9dc', '#7d6cb0', 1.6), this.sun, this.sun.target);
     this.sun.castShadow = true;
-    this.sun.shadow.mapSize.set(1024, 1024);
-    Object.assign(this.sun.shadow.camera, { left: -420, right: 420, top: 420, bottom: -420, near: 10, far: 900 });
+    this.sun.shadow.mapSize.set(2048, 2048);
+    Object.assign(this.sun.shadow.camera, { left: -520, right: 520, top: 520, bottom: -520, near: 10, far: 1100 });
     this.sun.shadow.bias = -0.002;
 
     this.addGround(map);
@@ -191,7 +192,8 @@ export class PolyView extends View {
       const r = rnd(i * 1.37, i * 0.73);
       // Bigger and fewer than in the pixel view: chunky shapes read better.
       const wood = /tree|pine|rust/.test(p.kind);
-      if (wood && i % 5 > 1) return;
+      const luck = Math.sin(i * 127.1 + 3.7) * 43758.5453;
+      if (wood && luck - Math.floor(luck) > 0.42) return; // thinned at random, not in rows
       const kind = p.kind.startsWith('tree') ? 'tree' + (i % 3) : p.kind.replace(/^(rust|bush|rock)\d/, '$1');
       (lists[kind] ??= []).push({ x: p.x, y: p.y, s: wood ? 0.85 + r * 0.6 : /bush|rock|hay/.test(kind) ? 0.8 + r * 0.5 : 1 });
     });
@@ -221,7 +223,7 @@ export class PolyView extends View {
       const a = k * 2.4, d = WORLD * (0.75 + (k % 5) * 0.14);
       // Some drift below the planes, the rest stand around the island.
       if (far) m.position.set(WORLD / 2 + Math.cos(a) * d, -60 + ((k * 37) % 130), WORLD / 2 + Math.sin(a) * d);
-      else m.position.set(((k * 0.618) % 1) * WORLD, 30, ((k + 0.5) / 14) * WORLD);
+      else m.position.set(((k * 0.618) % 1) * WORLD, 62 + (k % 3) * 12, ((k + 0.5) / 14) * WORLD);
       m.scale.setScalar(far ? 2.2 + (k % 3) : 0.62);
       m.rotation.y = a;
       this.clouds.add(m);
@@ -229,10 +231,10 @@ export class PolyView extends View {
     this.scene.add(this.clouds);
     // A closed bank of clouds round the edge of the island.
     const spots: THREE.Matrix4[] = [], rnd = noise(61), per = 58;
-    for (let row = 0; row < 3; row++) for (let i = 0; i < per; i++) for (let side = 0; side < 4; side++) {
+    for (let row = 0; row < 5; row++) for (let i = 0; i < per; i++) for (let side = 0; side < 4; side++) {
       const t = (i + rnd(i * 1.9, side + row * 7)) / per, o = -14 + row * 62 + rnd(i * 2.3, side * 3 + row) * 34, u = -120 + t * (WORLD + 240);
       const p = side === 0 ? [u, -o] : side === 1 ? [u, WORLD + o] : side === 2 ? [-o, u] : [WORLD + o, u], s = 1.25 + rnd(i * 0.9, side + 20) * 0.9 + row * 0.25;
-      spots.push(new THREE.Matrix4().compose(new THREE.Vector3(p[0], 4 + row * 7 + rnd(i * 3.1, side) * 12, p[1]), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), i * 1.7 + side), new THREE.Vector3(s, s, s)));
+      spots.push(new THREE.Matrix4().compose(new THREE.Vector3(p[0], 4 + row * 15 + rnd(i * 3.1, side) * 12, p[1]), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), i * 1.7 + side), new THREE.Vector3(s, s, s)));
     }
     const bank = new THREE.InstancedMesh(g[0], mat, spots.length);
     spots.forEach((m, i) => bank.setMatrixAt(i, m));
@@ -318,11 +320,11 @@ export class PolyView extends View {
     this.follow(me, alpha, ease, 52, this.chase);
     const [sx, sy] = this.jolt(dt), f = this.focus;
     const pitch = this.chase ? 0.6 : 1, dist = (this.chase ? 188 : 240) - this.wide * 14;
-    this.camera.position.set(f.x - Math.sin(this.yaw) * Math.cos(pitch) * dist + sx, ALT + Math.sin(pitch) * dist + sy, f.z + Math.cos(this.yaw) * Math.cos(pitch) * dist);
+    this.camera.position.set(f.x - Math.sin(this.yaw) * Math.cos(pitch) * dist + sx, this.alt + Math.sin(pitch) * dist + sy, f.z + Math.cos(this.yaw) * Math.cos(pitch) * dist);
     this.camera.fov = 52 + this.wide * 14;
     this.camera.updateProjectionMatrix();
     this.camera.up.set(0, 1, 0);
-    this.camera.lookAt(f.x + sx, ALT - 4, f.z);
+    this.camera.lookAt(f.x + sx, this.alt - 4, f.z);
     // The horizon tips a little in turns.
     if (this.chase && this.poses[me.id]) this.camera.rotateZ(-this.poses[me.id].bank * 0.1);
     this.camera.updateMatrixWorld();
@@ -336,7 +338,7 @@ export class PolyView extends View {
     for (const p of sim.planes) {
       const m = this.crafts[p.id], v = this.pose(p, alpha, dt, time, ease);
       m.root.visible = p.alive;
-      m.root.position.set(v.x, ALT + v.bob, v.y);
+      m.root.position.set(v.x, this.alt + v.bob, v.y);
       m.root.rotation.y = -v.h;
       m.tilt.rotation.set(v.pitch, 0, -v.bank);
       m.prop.rotation.z = time * 41;
@@ -347,7 +349,7 @@ export class PolyView extends View {
     }
     const z = sim.zep;
     this.zep.root.visible = z.alive;
-    this.zep.root.position.set(z.px + (z.x - z.px) * alpha, ALT + 2 + Math.sin(time) * 2, z.py + (z.y - z.py) * alpha);
+    this.zep.root.position.set(z.px + (z.x - z.px) * alpha, this.alt + 2 + Math.sin(time) * 2, z.py + (z.y - z.py) * alpha);
     this.zep.root.rotation.y = -z.h;
     this.zepFlash = Math.max(0, this.zepFlash - dt * 8);
     this.zep.mat.emissive.setScalar(this.zepFlash * 0.4);
@@ -358,7 +360,7 @@ export class PolyView extends View {
     for (const c of sim.pickups) {
       let g = this.crateModels.get(c.id);
       if (!g) { g = this.crate(c.kind); this.crateModels.set(c.id, g); this.scene.add(g); }
-      g.position.set(c.x, ALT - 5 + Math.sin(time * 2.4 + c.id) * 2.5, c.y);
+      g.position.set(c.x, this.alt - 5 + Math.sin(time * 2.4 + c.id) * 2.5, c.y);
       g.rotation.y = time * 1.3 + c.id;
       g.visible = c.life > 3 || Math.floor(time * 8) % 2 === 0;
     }

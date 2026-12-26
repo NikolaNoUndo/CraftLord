@@ -7,7 +7,6 @@ import type { Glyph } from './sprites';
 // Colours are used exactly as drawn, with no conversion. Must come before any Color.
 THREE.ColorManagement.enabled = false;
 
-export const ALT = 46; // flying height
 export type Mode = 'pixel' | 'flat' | 'poly';
 
 const colors = (...c: string[]) => c.map((x) => new THREE.Color(x));
@@ -34,6 +33,7 @@ export abstract class View {
   protected shake = 0;
   protected focus = new THREE.Vector3();
   private placed = false;
+  protected alt = 46; // flying height; each view can choose its own
   chase = true;
   width = 1; height = 1; pixel = 1;
 
@@ -54,7 +54,7 @@ export abstract class View {
   }
 
   /** Where a map point lands on screen, as fractions 0..1. */
-  project(x: number, y: number, z = ALT) {
+  project(x: number, y: number, z = this.alt) {
     const v = new THREE.Vector3(x, z, y).project(this.camera);
     return { x: v.x * 0.5 + 0.5, y: 0.5 - v.y * 0.5, behind: v.z > 1 };
   }
@@ -101,7 +101,7 @@ export abstract class View {
       v.tick %= 1 / 60;
       [-1, 1].forEach((s, k) => {
         const t = v.trail[k], w = 13 * Math.cos(v.bank);
-        t.unshift({ x: x + Math.cos(h) * w * s, y: y + Math.sin(h) * w * s, z: ALT + v.bob + 5 - Math.sin(v.bank) * 13 * s, a: t.length && Math.hypot(t[0].x - x, t[0].y - y) > 130 ? 0 : a });
+        t.unshift({ x: x + Math.cos(h) * w * s, y: y + Math.sin(h) * w * s, z: this.alt + v.bob + 5 - Math.sin(v.bank) * 13 * s, a: t.length && Math.hypot(t[0].x - x, t[0].y - y) > 130 ? 0 : a });
         if (t.length > TRAIL) t.pop();
       });
     }
@@ -122,7 +122,7 @@ export abstract class View {
   emit(p: Partial<Particle> & { x: number; y: number }) {
     if (this.parts.length >= MAXP) this.parts.shift();
     const max = p.max ?? 0.5;
-    this.parts.push({ z: ALT, vx: 0, vy: 0, vz: 0, size: 6, glyphs: ['full', 'dark', 'mid', 'light'], colors: SMOKE, seed: Math.random() * 6.283, ...p, max, life: max });
+    this.parts.push({ z: this.alt, vx: 0, vy: 0, vz: 0, size: 6, glyphs: ['full', 'dark', 'mid', 'light'], colors: SMOKE, seed: Math.random() * 6.283, ...p, max, life: max });
   }
   burst(x: number, y: number, power: number) {
     const big = power > 0.5, n = Math.round(8 + power * 62);
@@ -194,7 +194,7 @@ export abstract class View {
       const b = sim.bullets[i], tired = Math.min(1, b.life / b.full / 0.35); // shots shrink as they run out of range
       const s = (b.rocket ? 1.9 : b.owner < 0 ? 2 : 1) * (0.5 + 0.5 * tired);
       q.setFromAxisAngle(up, Math.atan2(-b.vx, -b.vy));
-      m.compose(new THREE.Vector3(b.px + (b.x - b.px) * alpha, ALT + 1, b.py + (b.y - b.py) * alpha), q, new THREE.Vector3(s, s, (b.owner < 0 ? 0.5 : 1) * (0.4 + 0.6 * tired)));
+      m.compose(new THREE.Vector3(b.px + (b.x - b.px) * alpha, this.alt + 1, b.py + (b.y - b.py) * alpha), q, new THREE.Vector3(s, s, (b.owner < 0 ? 0.5 : 1) * (0.4 + 0.6 * tired)));
       mesh.setMatrixAt(i, m);
       // Yours are yellow, everybody else's are red: easy to read in a fight.
       mesh.setColorAt(i, this.tint.set(b.owner === me.id ? '#ffe27a' : '#ff6a4d'));

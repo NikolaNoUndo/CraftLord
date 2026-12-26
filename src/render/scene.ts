@@ -6,7 +6,7 @@ import type { Plane, Sim } from '../sim/sim';
 import { type GameMap, buildCliff } from './map';
 import { noise } from './px';
 import { type Atlas, BLADE_FRAMES, LIVERIES, PLANE_H, PLANE_W, ZEP_H, ZEP_W, airshipLayers, buildAtlas, planeLayers, smoothUp } from './sprites';
-import { ALT, MAXP, View } from './view';
+import { MAXP, View } from './view';
 
 const FOV = 22; // a long lens: depth without stretching the pixels
 
@@ -306,19 +306,19 @@ export class PixelView extends View {
       // At this distance one map unit covers exactly one game pixel.
       const dist = this.height / (2 * Math.tan((FOV * Math.PI) / 360));
       this.uniforms.base.value = dist;
-      this.tilted.position.set(f.x - Math.sin(this.yaw) * Math.cos(pitch) * dist + sx, ALT + Math.sin(pitch) * dist + sy, f.z + Math.cos(this.yaw) * Math.cos(pitch) * dist);
+      this.tilted.position.set(f.x - Math.sin(this.yaw) * Math.cos(pitch) * dist + sx, this.alt + Math.sin(pitch) * dist + sy, f.z + Math.cos(this.yaw) * Math.cos(pitch) * dist);
       this.tilted.fov = FOV * (1 + this.wide * 0.1);
       this.tilted.updateProjectionMatrix();
-      this.tilted.lookAt(f.x + sx, ALT, f.z);
+      this.tilted.lookAt(f.x + sx, this.alt, f.z);
     }
     this.camera.updateMatrixWorld();
     this.blades([{ kind: 'blades' + (Math.floor(time * 9) % BLADE_FRAMES), x: this.mill.x, y: this.mill.y + 1, lift: 7 }]);
-    this.crates(sim.pickups.filter((c) => c.life > 3 || Math.floor(time * 8) % 2).map((c) => ({ kind: 'crate_' + c.kind, x: c.x, y: c.y, z: ALT - 6, lift: Math.round(Math.sin(time * 2.4 + c.id) * 2) - 12 })));
+    this.crates(sim.pickups.filter((c) => c.life > 3 || Math.floor(time * 8) % 2).map((c) => ({ kind: 'crate_' + c.kind, x: c.x, y: c.y, z: this.alt - 6, lift: Math.round(Math.sin(time * 2.4 + c.id) * 2) - 12 })));
 
     for (const p of sim.planes) {
       const m = this.planes[p.id], v = this.pose(p, alpha, dt, time, ease);
       m.root.visible = p.alive;
-      m.root.position.set(v.x, ALT + v.bob, v.y);
+      m.root.position.set(v.x, this.alt + v.bob, v.y);
       m.root.rotation.y = -v.h;
       if (this.flat) { m.tilt.rotation.set(0, 0, 0); m.tilt.scale.set(Math.cos(v.bank * 0.8), 1, 1); }
       else { m.tilt.rotation.set(v.pitch, 0, -v.bank); m.tilt.scale.set(1, 1, 1); }
@@ -331,7 +331,7 @@ export class PixelView extends View {
     }
     const z = sim.zep, zx = z.px + (z.x - z.px) * alpha, zy = z.py + (z.y - z.py) * alpha;
     this.zep.root.visible = z.alive;
-    this.zep.root.position.set(zx, ALT - 4, zy);
+    this.zep.root.position.set(zx, this.alt - 4, zy);
     this.zep.root.rotation.y = -z.h;
     this.zepFlash = Math.max(0, this.zepFlash - dt * 8);
     for (const mat of this.zep.mats) mat.uniforms.flash.value = this.zepFlash > 0.3 ? 0.6 : 0;
