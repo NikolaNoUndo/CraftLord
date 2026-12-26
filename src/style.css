@@ -6,6 +6,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #27343a; col
 #stage.playing { cursor: crosshair; }
 canvas { position: absolute; left: 0; top: 0; image-rendering: pixelated; }
 #hud { pointer-events: none; }
+#world.smooth { image-rendering: auto; }
 h1, button { font-family: "Press Start 2P", monospace; font-variant-ligatures: none; }
 
 #title { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: space-between; padding: clamp(20px, 6vh, 64px) 16px; pointer-events: none; }

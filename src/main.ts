@@ -1,10 +1,16 @@
 import '@fontsource/press-start-2p/latin-400.css';
 import '@fontsource/press-start-2p/latin-ext-400.css';
+import '@fontsource/barlow-condensed/latin-600.css';
+import '@fontsource/barlow-condensed/latin-700.css';
+import '@fontsource/barlow-condensed/latin-ext-600.css';
+import '@fontsource/barlow-condensed/latin-ext-700.css';
 import './style.css';
 import * as THREE from 'three';
 import { Sound } from './audio';
 import { Controls } from './input';
 import { setupPanel } from './panel';
+import { HdView } from './render/hd/hd';
+import { HudHd } from './render/hd/hud';
 import { Hud, WEAPONS, ranking } from './render/hud';
 import { buildMap, loadTileset } from './render/map';
 import { PolyView } from './render/poly';
@@ -17,7 +23,7 @@ import { Sim } from './sim/sim';
 
 const $ = (id: string) => document.getElementById(id)!;
 const BOTS: [string, number][] = [['SOKO', 0.85], ['GAVRAN', 0.65], ['ORAO', 0.75], ['ČAVKA', 0.45], ['KOBAC', 0.65], ['SVRAKA', 0.5], ['VRABAC', 0.35]];
-const MODES: Mode[] = ['flat', 'pixel', 'poly'];
+const MODES: Mode[] = ['flat', 'pixel', 'poly', 'hd'];
 
 // Let the title appear first; painting the map takes a moment.
 await new Promise((done) => setTimeout(done, 60));
@@ -25,19 +31,23 @@ const gl = new THREE.WebGLRenderer({ canvas: $('world') as HTMLCanvasElement, an
 gl.outputColorSpace = THREE.LinearSRGBColorSpace;
 const map = buildMap(await loadTileset());
 
-// One game, three ways to draw it. Each view is built the first time it is used.
-let pixelView: PixelView | undefined, polyView: PolyView | undefined;
-let view!: PixelView | PolyView, mode: Mode = 'flat';
+// One game, four ways to draw it. Each view is built the first time it is used.
+const pixelHud = new Hud($('hud') as HTMLCanvasElement), smoothHud = new HudHd($('hud') as HTMLCanvasElement);
+let hud: Hud = pixelHud;
+let pixelView: PixelView | undefined, polyView: PolyView | undefined, hdView: HdView | undefined;
+let view!: PixelView | PolyView | HdView, mode: Mode = 'flat';
 function setMode(m: Mode) {
   mode = m;
+  hud = m === 'hd' ? smoothHud : pixelHud;
+  $('world').classList.toggle('smooth', m === 'hd');
   if (m === 'poly') view = polyView ??= new PolyView(gl, map);
+  else if (m === 'hd') view = hdView ??= new HdView(gl, map);
   else { pixelView ??= new PixelView(gl, map); pixelView.setFlat(m === 'flat'); view = pixelView; }
   resize();
   for (const b of document.querySelectorAll<HTMLButtonElement>('#modes button')) b.setAttribute('aria-pressed', String(b.dataset.mode === m));
   try { localStorage.setItem('craftlord-mode-2', m); } catch { /* storage may be blocked */ }
 }
 
-const hud = new Hud($('hud') as HTMLCanvasElement);
 const sound = new Sound();
 const controls = new Controls($('stage'));
 const togglePanel = setupPanel();
@@ -127,12 +137,13 @@ controls.onKey = (c) => {
   if (c === 'Enter' && state !== 'play' && document.activeElement?.tagName !== 'BUTTON') play();
   else if (c === 'Escape' || c === 'KeyP') { if (state === 'play') setState('pause'); else if (state === 'pause') play(); }
   else if (c === 'KeyT') togglePanel();
-  else if (c === 'KeyV') setMode(MODES[(MODES.indexOf(mode) + 1) % 3]);
+  else if (c === 'KeyV') setMode(MODES[(MODES.indexOf(mode) + 1) % MODES.length]);
   else if (c === 'KeyC') view.chase = !view.chase;
   else if (c === 'KeyM') sound.mute();
 };
 addEventListener('blur', () => { if (state === 'play') setState('pause'); });
-void document.fonts.load('8px "Press Start 2P"', 'AČĆ').then(() => hud.fontReady());
+void document.fonts.load('8px "Press Start 2P"', 'AČĆ').then(() => pixelHud.fontReady());
+for (const w of [600, 700]) void document.fonts.load(`${w} 20px "Barlow Condensed"`, 'AČĆ');
 
 const STREAKS = ['', '', 'DUPLO!', 'TROSTRUKO!', 'RASPAD!', 'NEZAUSTAVLJIV!'];
 function react() {

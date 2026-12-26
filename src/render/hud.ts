@@ -8,14 +8,14 @@ const INK = '#0c110f', PAPER = '#ece6cf', DIM = '#b9c0ac';
 export const WEAPONS = { gun: 'TOP', triple: 'TROJKA', rapid: 'RAFAL', rocket: 'RAKETE', heal: 'POPRAVKA' };
 
 export class Hud {
-  private ctx: CanvasRenderingContext2D;
+  protected ctx: CanvasRenderingContext2D;
   private cache = new Map<string, HTMLCanvasElement>();
-  private feed: { text: string; color: string; left: number }[] = [];
-  private mark = 0;
-  private pain = 0;
-  private big?: { text: string; color: string; left: number };
+  protected feed: { text: string; color: string; left: number }[] = [];
+  protected mark = 0;
+  protected pain = 0;
+  protected big?: { text: string; color: string; left: number };
 
-  constructor(private canvas: HTMLCanvasElement) { this.ctx = canvas.getContext('2d')!; }
+  constructor(protected canvas: HTMLCanvasElement) { this.ctx = canvas.getContext('2d')!; }
 
   say(text: string, color: string) { this.feed.unshift({ text, color, left: 4 }); this.feed.length = Math.min(4, this.feed.length); }
   hitMark() { this.mark = 0.15; }
@@ -62,7 +62,7 @@ export class Hud {
   /** Big words in the middle of the screen: DUPLO!, CEPELIN!... */
   shout(text: string, color: string) { this.big = { text, color, left: 1.5 }; }
   hurt() { this.pain = 0.3; }
-  private pops: { x: number; y: number; text: string; color: string; left: number; rise: number }[] = [];
+  protected pops: { x: number; y: number; text: string; color: string; left: number; rise: number }[] = [];
   /** A number that floats up from a place on the map. */
   pop(x: number, y: number, text: string, color: string) { this.pops.push({ x: x + (Math.random() - 0.5) * 18, y, text, color, left: 0.75, rise: 0 }); }
   reset() { this.feed = []; this.pops = []; this.big = undefined; }

@@ -1,0 +1,91 @@
+// Shared pieces of the HD view: light, sky, haze, and helpers for smooth models.
+import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+
+/** A colour as the light calculations need it (linear). */
+export const lin = (hex: string) => new THREE.Color(hex).convertSRGBToLinear();
+/** The same, written into shader code. */
+export const L = (hex: string) => { const c = lin(hex); return `vec3(${c.r.toFixed(4)},${c.g.toFixed(4)},${c.b.toFixed(4)})`; };
+
+export const SUN = new THREE.Vector3(-0.68, 0.62, 0.38).normalize();
+export const uniforms = { uTime: { value: 0 }, uSun: { value: SUN }, uHaze: { value: 1 / 1700 } };
+
+export const GLSL = /* glsl */ `
+  uniform float uTime, uHaze; uniform vec3 uSun;
+  float h21(vec2 p){ p=fract(p*vec2(.1031,.1030)); p+=dot(p,p.yx+33.33); return fract((p.x+p.y)*p.x); }
+  float vn(vec2 p){ vec2 i=floor(p),f=fract(p); f=f*f*f*(f*(f*6.-15.)+10.);
+    return mix(mix(h21(i),h21(i+vec2(1,0)),f.x),mix(h21(i+vec2(0,1)),h21(i+vec2(1,1)),f.x),f.y); }
+  float fbm(vec2 p){ float a=.5,s=0.; for(int i=0;i<4;i++){ s+=a*vn(p); p=mat2(1.6,1.2,-1.2,1.6)*p+7.3; a*=.5; } return s/.9375; }
+  vec3 sky(vec3 d){
+    float s=max(dot(d,uSun),0.), h=clamp(d.y,0.,1.);
+    vec3 c=mix(${L('#f3d9bd')},${L('#3f86c9')},pow(h,.5));
+    c=mix(c,${L('#bcd3de')},smoothstep(.02,-.35,d.y)*.8);
+    return c+${L('#ffc98a')}*(pow(s,6.)*.28+pow(s,48.)*.55);
+  }
+  // Slow cloud shadows that travel over the land.
+  float shade(vec2 w){ return mix(.42,1.,smoothstep(.62,.46,fbm(w/330.+uTime*vec2(.022,.013)))); }`;
+
+interface Dress { key: string; vertex?: string; color?: string; normal?: string; uniforms?: Record<string, THREE.IUniform>; head?: string; clouds?: boolean }
+/**
+ * Gives a standard material the look of this world: cloud shadows and a haze
+ * that melts into the sky. Extra shader code can paint or move the surface.
+ */
+export function dress<T extends THREE.Material>(mat: T, o: Dress): T {
+  mat.customProgramCacheKey = () => 'hd-' + o.key;
+  mat.onBeforeCompile = (s) => {
+    Object.assign(s.uniforms, uniforms, o.uniforms);
+    if (o.vertex) s.vertexShader = 'uniform float uTime;\n' + s.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n' + o.vertex);
+    s.fragmentShader = GLSL + '\n' + (o.head ?? '') + '\n' + s.fragmentShader
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        vec3 wv=(vec4(-vViewPosition,0.)*viewMatrix).xyz; vec3 wp=cameraPosition+wv; float roughMul=1.;
+        ${o.color ?? ''}`)
+      .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n' + (o.normal ?? ''))
+      .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
+        ${o.clouds === false ? '' : 'float cs=shade(wp.xz); reflectedLight.directDiffuse*=cs; reflectedLight.directSpecular*=cs;'}`)
+      .replace('#include <fog_fragment>', `float fd=length(wv)*uHaze; gl_FragColor.rgb=mix(gl_FragColor.rgb, sky(wv/max(length(wv),.001)), (1.-exp(-fd*fd*fd*1.6))*.9);`);
+  };
+  return mat;
+}
+
+// ---- building smooth models ------------------------------------------------
+export type V3 = [number, number, number];
+export type Paint = string | ((p: THREE.Vector3, n: THREE.Vector3) => THREE.Color);
+export function part(g: THREE.BufferGeometry, paint: Paint, at: V3 = [0, 0, 0], turn: V3 = [0, 0, 0], size: V3 = [1, 1, 1]) {
+  const geo = g.index ? g.toNonIndexed() : g;
+  if (!geo.attributes.normal) geo.computeVertexNormals();
+  for (const k of Object.keys(geo.attributes)) if (k !== 'position' && k !== 'normal') geo.deleteAttribute(k);
+  const n = geo.attributes.position.count, a = new Float32Array(n * 3), flat = typeof paint === 'string' ? lin(paint) : undefined;
+  const p = new THREE.Vector3(), q = new THREE.Vector3();
+  for (let i = 0; i < n; i++) (flat ?? (paint as Exclude<Paint, string>)(p.fromBufferAttribute(geo.attributes.position, i), q.fromBufferAttribute(geo.attributes.normal, i))).toArray(a, i * 3);
+  geo.setAttribute('color', new THREE.BufferAttribute(a, 3));
+  geo.applyMatrix4(new THREE.Matrix4().compose(new THREE.Vector3(...at), new THREE.Quaternion().setFromEuler(new THREE.Euler(...turn)), new THREE.Vector3(...size)));
+  return geo;
+}
+export const model = (...parts: THREE.BufferGeometry[]) => mergeGeometries(parts)!;
+/** Turned on a lathe: pairs of radius and position along the body. */
+export const lathe = (pts: [number, number][], seg = 32) => new THREE.LatheGeometry(new THREE.SplineCurve(pts.map(([r, y]) => new THREE.Vector2(r, y))).getPoints(pts.length * 4).map((p) => new THREE.Vector2(Math.max(0.001, p.x), p.y)), seg);
+/** A flat shape with rounded edges, lying down. */
+export function slab(s: THREE.Shape, thick: number, bevel = 0.35, curve = 10) {
+  const g = new THREE.ExtrudeGeometry(s, { depth: thick, bevelEnabled: true, bevelSize: bevel, bevelThickness: bevel, bevelSegments: 3, curveSegments: curve });
+  return g.translate(0, 0, -thick / 2).rotateX(-Math.PI / 2);
+}
+/** Wing outline: straight middle, rounded tips. */
+export function wingShape(span: number, chord: number, tip = 0.62) {
+  const s = new THREE.Shape(), w = span / 2, c = chord / 2, k = w - chord * tip;
+  s.moveTo(-k, -c); s.lineTo(k, -c);
+  s.bezierCurveTo(w - chord * 0.08, -c, w, -c * 0.5, w, c * 0.15);
+  s.bezierCurveTo(w, c * 0.75, w - chord * 0.2, c, k, c);
+  s.lineTo(-k, c);
+  s.bezierCurveTo(-w + chord * 0.2, c, -w, c * 0.75, -w, c * 0.15);
+  s.bezierCurveTo(-w, -c * 0.5, -w + chord * 0.08, -c, -k, -c);
+  return s;
+}
+export function picture(w: number, h: number, draw: (c: CanvasRenderingContext2D) => void) {
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  draw(c.getContext('2d')!);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 8;
+  return t;
+}

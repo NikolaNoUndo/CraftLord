@@ -358,6 +358,7 @@ export class PolyView extends View {
     this.chunks.instanceMatrix.needsUpdate = true;
     this.chunks.instanceColor!.needsUpdate = true;
     this.gl.shadowMap.enabled = true;
+    this.gl.shadowMap.type = THREE.BasicShadowMap;
     this.gl.render(this.scene, this.camera);
   }
 }

@@ -7,7 +7,7 @@ import type { Glyph } from './sprites';
 // Colours are used exactly as drawn, with no conversion. Must come before any Color.
 THREE.ColorManagement.enabled = false;
 
-export type Mode = 'pixel' | 'flat' | 'poly';
+export type Mode = 'pixel' | 'flat' | 'poly' | 'hd';
 
 const colors = (...c: string[]) => c.map((x) => new THREE.Color(x));
 export const FIRE = colors('#fff3c4', '#ffc857', '#ec6f35', '#7a3a35', '#3a3437');
