@@ -82,7 +82,9 @@ export class HdView extends View {
     const target = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: 4 });
     this.composer = new EffectComposer(gl, target);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
-    this.bloom = new UnrealBloomPass(new THREE.Vector2(4, 4), 0.34, 0.6, 1.3);
+    this.bloom = new UnrealBloomPass(new THREE.Vector2(4, 4), 0.28, 0.5, 1.3);
+    // One tiny, extremely bright pixel must not veil the whole picture.
+    this.bloom.materialHighPassFilter.fragmentShader = this.bloom.materialHighPassFilter.fragmentShader.replace('mix( outputColor, texel, alpha )', 'mix( outputColor, min( texel, vec4( 5. ) ), alpha )');
     this.composer.addPass(this.bloom);
     this.grade = new ShaderPass(new THREE.ShaderMaterial({
       uniforms: { tDiffuse: { value: null }, rush: { value: 0 }, aspect: { value: 1 }, uTime: uniforms.uTime, uHaze: uniforms.uHaze, uSun: uniforms.uSun },

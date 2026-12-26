@@ -127,7 +127,7 @@ export function cloudSea(land: (x: number, y: number) => number) {
   let low: ArrayLike<number>;
   const curve = (pos: THREE.BufferAttribute, l: ArrayLike<number>) => { const g = new THREE.BufferGeometry(); g.setAttribute('position', pos); g.setIndex(new THREE.BufferAttribute(Uint32Array.from(l), 1)); g.computeVertexNormals(); return g.attributes.normal; };
   {
-    const k = lightUp(P, (n) => (O[n] < IN - 15 ? -1 : smooth(IN + 10, -28, O[n] + (rough(P[n * 3] / 55, P[n * 3 + 2] / 55) - 0.5) * 80 * smooth(0, -30, O[n])))), all: number[] = [], thin: number[][] = [], bits: number[][] = [], M = 9;
+    const k = lightUp(P, (n) => (O[n] < IN - 15 ? -1 : smooth(IN + 8, -46, O[n] + (rough(P[n * 3] / 55, P[n * 3 + 2] / 55) - 0.5) * 70 * smooth(-10, -45, O[n])))), all: number[] = [], thin: number[][] = [], bits: number[][] = [], M = 9;
     for (let j = 0; j < N - 1; j++) for (let i = 0; i < N - 1; i++) {
       const a = j * N + i, e = a + N, o = Math.max(O[a], O[a + 1], O[e], O[e + 1]);
       if (o < IN + 5) continue;
@@ -196,7 +196,7 @@ function puffMap() {
 const ABYSS = L('#5592d6');
 // Blue-lavender below and in the folds, sky blue where it is open, a breath of rose, then warm white in the sun.
 const TINT = `vec3 tint(float lit,float open,float ao){ vec3 c=mix(${L('#5a70c4')},${L('#9cc3f3')},open)*mix(.5,.86,ao);
-  c=mix(c,${L('#e9d3df')}*.86,smoothstep(.04,.42,lit)*.8); return mix(c,${L('#fff8ef')}*1.02,smoothstep(.3,.92,lit)); }`;
+  c=mix(c,${L('#dccbe2')}*.8,smoothstep(.04,.42,lit)*.8); return mix(c,${L('#fffaf3')}*mix(.7,.93,ao),smoothstep(.34,1.,lit)); }`;
 /** Looks: `sea` is solid with dissolving edges, `mist` is its thin rim over the land,
  *  `lone` is a see-through single cloud, `floor` is what shines up from below. */
 export function cloudMaterials() {
@@ -212,9 +212,9 @@ export function cloudMaterials() {
       void main(){ vec3 wv=wp-cameraPosition; float len=length(wv); vec3 v=wv/len, g=normalize(n), s1,s2;
         vec3 w=abs(g)*abs(g)*abs(g); w/=w.x+w.y+w.z;
         float h1=tri(wp/${kind === 'lone' ? '95.' : '210.'}+uTime*vec3(.0035,-.002,.0025),w,s1).b, h2=tri(wp/${kind === 'lone' ? '41.' : '77.'}-uTime*vec3(.004,.005,-.003),w,s2).b, h=h1*.62+h2*.38;
-        vec3 N=normalize(g-s1*.32-s2*.12);
+        vec3 N=normalize(g-s1*.42-s2*.14);
         float face=max(dot(-v,g),0.), rim=1.-face, up=N.y*.5+.5, ao=kk.x*mix(.78,1.1,smoothstep(.2,.8,h)), high=smoothstep(-20.,330.,wp.y);
-        float lit=smoothstep(-.3,1.02,dot(N,uSun))*smoothstep(0.,1.,kk.y); lit*=mix(.55,1.,smoothstep(.15,.8,ao));
+        float lit=smoothstep(-.3,1.02,dot(N,uSun))*smoothstep(0.,1.,kk.y); lit*=mix(.5,1.,smoothstep(.2,.9,ao))*mix(.82,1.06,smoothstep(.2,.8,h));
         vec3 c=tint(lit,clamp(up*.55+high*.4,0.,1.),smoothstep(.15,.95,ao));
         c=mix(c,tint(.38+.25*kk.y,.8,.8),smoothstep(.5,1.,rim)*.45); // edges melt
         // Silver lining: light shines through the thin edge towards the sun.
@@ -222,7 +222,7 @@ export function cloudMaterials() {
         ${kind === 'lone' ? '' : `vec2 q=abs(wp.xz-${(WORLD / 2).toFixed(1)})-${(WORLD / 2).toFixed(1)}; c=mix(c,${ABYSS},smoothstep(52.,-34.,wp.y+h*18.)*smoothstep(60.,300.,max(q.x,q.y))*.85);`}
         float fd=len*uHaze; c=mix(c,sky(v),(1.-exp(-fd*fd*fd*1.6))*.85);
         ${{
-    sea: `float ign=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715)))); gl_FragColor=vec4(c,smoothstep(.0,.36,face+(h-.5)*.3)+(ign-.5)*.2);`,
+    sea: `float ign=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715)))); gl_FragColor=vec4(c,smoothstep(.0,.22,face+(h-.5)*.2)+(ign-.5)*.2);`,
     mist: `gl_FragColor=vec4(c,smoothstep(.03,.8,kk.z+(h-.5)*.8*(1.-kk.z)));`,
     lone: `gl_FragColor=vec4(c*1.06,smoothstep(.05,.95,dot(-v,normalize(at))+(fbm(wp.xz/21.+wp.y/27.)-.5)*1.7)*mix(.6,1.,smoothstep(0.,.4,face))*.66);`,
   }[kind]} }`,
