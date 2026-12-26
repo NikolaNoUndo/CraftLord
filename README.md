@@ -68,7 +68,7 @@ U redovima 1 do 7 kolona kaže koji su uglovi pločice pokriveni: 1 gore levo, 2
 - `src/render/poly.ts`: low poly prikaz i svi 3D modeli
 - `src/render/hd/`: 3D HD prikaz
   - `hd.ts` prikaz i kamera, `kit.ts` svetlo, `land.ts` teren i voda, `green.ts` šume, `village.ts` zgrade
-  - `models.ts` avioni i cepelin, `clouds.ts` – zapreminski oblaci (mapa visine, 3D šum, svetlo kroz oblak)
+  - `models.ts` avioni i cepelin, `clouds.ts` zapreminski oblaci, `pilot.ts` 3D pilot na panelu, `effects.ts` eksplozije i dim, `hud.ts` HUD
   - `pace.ts` sam bira kvalitet prema brzini računara
 - `src/render/sprites.ts`, `map.ts`: privremeni sprajtovi i slaganje mape od pločica
 
