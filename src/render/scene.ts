@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { WORLD } from '../sim/config';
 import type { Plane, Sim } from '../sim/sim';
 import { type GameMap, buildCliff } from './map';
+import { noise } from './px';
 import { type Atlas, BLADE_FRAMES, LIVERIES, PLANE_H, PLANE_W, ZEP_H, ZEP_W, airshipLayers, buildAtlas, planeLayers, smoothUp } from './sprites';
 import { ALT, MAXP, View } from './view';
 
@@ -31,6 +32,19 @@ const GLSL = /* glsl */ `
     if(s>.56+b*.06) c*=vec3(.70,.76,.86);
     return mix(c,haze,smoothstep(base+30.,base+330.,dist)*.55);
   }`;
+
+/** Clouds all round the map, sorted from north to south. */
+function cloudBank(stepY: number, stepX: number): Item[] {
+  const list: Item[] = [], M = 400, rnd = noise(77);
+  for (let y = -M, k = 0; y < WORLD + M; y += stepY) for (let x = -M + ((y / stepY) & 1) * (stepX / 2); x < WORLD + M; x += stepX, k++) {
+    const jx = x + (rnd(k * 0.7, 3) - 0.5) * 26, jy = y + (rnd(k * 0.7, 9) - 0.5) * 16;
+    const out = Math.max(-jx, -(jy - 22), jx - WORLD, jy - 22 - WORLD);
+    // The inner border is uneven, like a real bank of clouds.
+    if (out < -16 + (rnd(jx / 90, jy / 90) - 0.5) * 56) continue;
+    list.push({ kind: 'puff' + Math.floor(rnd(k * 1.3, 5) * 5.99), x: jx, y: jy, z: 4 });
+  }
+  return list;
+}
 
 interface Item { kind: string; x: number; y: number; z?: number; sway?: number; lift?: number }
 interface PlaneModel { root: THREE.Group; tilt: THREE.Group; prop: THREE.Mesh; shadow: THREE.Mesh; mats: THREE.ShaderMaterial[]; line: THREE.LineSegments }
@@ -64,8 +78,9 @@ export class PixelView extends View {
     // Sorted from north to south, so nearer sprites cover the ones behind.
     this.batch(map.props.map((p) => ({ ...p, sway: /tree|pine|rust/.test(p.kind) ? 1 : 0 })).sort((a, b) => a.y - b.y), true, 1);
     this.blades = this.batch([{ kind: 'blades0', ...map.mill }], true, 2);
-    const n = 18;
+    const n = 12;
     this.batch(Array.from({ length: n }, (_, k) => ({ kind: 'cloud' + (k % 4), x: ((k * 0.618) % 1) * WORLD, y: ((k + 0.5) / n) * WORLD, z: 26 })), false, 4);
+    this.batch(cloudBank(30, 46), false, 4);
     this.crates = this.batch([], false, 5, 24);
     this.bullets = this.makeBullets(2);
     this.bullets.renderOrder = 6;
@@ -131,8 +146,7 @@ export class PixelView extends View {
       vertexShader: `varying vec3 w; void main(){ vec4 p=modelMatrix*vec4(position,1.); w=p.xyz; gl_Position=projectionMatrix*viewMatrix*p; }`,
       fragmentShader: `${GLSL} varying vec3 w; void main(){ vec2 p=floor(w.xz/8.)*8.; float b=bayer(gl_FragCoord.xy);
         float n=vn(p/vec2(420.,150.)+time*.04)*.6+vn(p/vec2(130.,60.)-time*.03)*.4;
-        vec3 c=haze*.78; if(n>.5+b*.08)c=haze; if(n>.64+b*.08)c=haze*1.22;
-        float s=max(abs(w.x-${(WORLD / 2 + 60).toFixed(1)}),abs(w.z-${(WORLD / 2 + 60).toFixed(1)}))-${(WORLD / 2).toFixed(1)}; if(s<0.)c*=.6;
+        vec3 c=vec3(.71,.77,.79); if(n>.46+b*.08)c=vec3(.765,.81,.815); if(n>.62+b*.08)c=vec3(.875,.894,.87);
         gl_FragColor=vec4(c,1.); }`,
     });
     this.below.push(mm);

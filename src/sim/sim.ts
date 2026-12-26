@@ -1,7 +1,7 @@
 // The game rules. No graphics, no browser: the same file can later run on a
 // server for multiplayer. A plane only ever receives an Input, so a player at
 // the keyboard, a bot and a friend over the network are all handled the same.
-import { HIT_RADIUS, MATCH_SCORE, MATCH_TIME, MAX_HP, PICK_RADIUS, RESPAWN, SHIELD, STEP, WEAPON_TIME, WORLD, ZEP, tune } from './config';
+import { COOL_TIME, HIT_RADIUS, LOW_HP, MATCH_TIME, MAX_HP, PICK_RADIUS, POINTS, RAM_DAMAGE, RESPAWN, ROCKET_DAMAGE, SHIELD, STEP, WEAPON_TIME, WORLD, ZEP, tune } from './config';
 import { makeRng } from './rng';
 
 export interface Input {
@@ -36,12 +36,20 @@ export interface Plane {
   gun: number; //            which wing shoots next
   drifting: boolean;
   driftTime: number;
+  stamina: number; //        drift bar, 0..1
+  tired: boolean; //         bar ran dry: no drift until it is half full again
+  heat: number; //           guns, 0..1
+  hot: boolean; //           overheated: no fire until cold
   kick: number; //           time left of the push after a drift
   slip: number; //           sideways speed
   weapon: Weapon;
   weaponLeft: number;
   score: number;
+  kills: number;
   deaths: number;
+  dealt: number; //          damage done this match
+  hurtBy: Record<number, number>; // damage taken in this life, per attacker
+  ramWait: number;
   streak: number; //         quick kills in a row
   lastKill: number;
   input: Input;
@@ -53,6 +61,8 @@ export interface Bullet {
   px: number; py: number;
   vx: number; vy: number;
   life: number;
+  full: number; //  life it started with
+  sharp: boolean; // may bend towards targets
   rocket: boolean;
 }
 export interface Pickup { id: number; kind: PickupKind; x: number; y: number; life: number }
@@ -60,13 +70,15 @@ export interface Airship { x: number; y: number; px: number; py: number; h: numb
 
 export type GameEvent =
   | { type: 'shot'; id: number; x: number; y: number; rocket: boolean }
-  | { type: 'hit'; id: number; by: number; x: number; y: number }
+  | { type: 'hit'; id: number; by: number; x: number; y: number; amount: number; tail: boolean }
+  | { type: 'ram'; x: number; y: number }
+  | { type: 'hot'; id: number }
   | { type: 'kill'; id: number; by: number; x: number; y: number }
   | { type: 'boost' | 'kick' | 'spawn'; id: number }
   | { type: 'pickup'; id: number; kind: PickupKind; x: number; y: number }
   | { type: 'blast'; x: number; y: number }
   | { type: 'zepIn' }
-  | { type: 'zepHit'; by: number; x: number; y: number }
+  | { type: 'zepHit'; by: number; x: number; y: number; amount: number }
   | { type: 'zepDown'; by: number; x: number; y: number }
   | { type: 'end' };
 
@@ -96,7 +108,7 @@ export class Sim {
     this.bullets = []; this.pickups = [];
     this.zep.alive = false; this.zep.wait = ZEP.first;
     this.left = MATCH_TIME; this.over = false; this.dropWait = 1;
-    for (const p of this.planes) { p.score = p.deaths = p.streak = 0; p.lastKill = -99; Object.assign(p.input, idle()); p.alive = false; }
+    for (const p of this.planes) { p.score = p.kills = p.deaths = p.dealt = p.streak = 0; p.lastKill = -99; Object.assign(p.input, idle()); p.alive = false; }
     for (const p of this.planes) this.spawn(p);
   }
 
@@ -106,8 +118,8 @@ export class Sim {
       x: 0, y: 0, vx: 0, vy: 0, h: 0, spin: 0, px: 0, py: 0, ph: 0,
       hp: MAX_HP, alive: false, respawn: 0, shield: 0,
       boostLeft: 0, boostWait: 0, fireWait: 0, gun: 1,
-      drifting: false, driftTime: 0, kick: 0, slip: 0, weapon: 'gun', weaponLeft: 0,
-      score: 0, deaths: 0, streak: 0, lastKill: -99, input: idle(),
+      drifting: false, driftTime: 0, stamina: 1, tired: false, heat: 0, hot: false, kick: 0, slip: 0, weapon: 'gun', weaponLeft: 0,
+      score: 0, kills: 0, deaths: 0, dealt: 0, hurtBy: {}, ramWait: 0, streak: 0, lastKill: -99, input: idle(),
     };
     this.planes.push(p);
     this.spawn(p);
@@ -132,6 +144,7 @@ export class Sim {
     p.vy = -Math.cos(p.h) * tune.cruise;
     p.px = p.x; p.py = p.y; p.ph = p.h;
     p.spin = p.slip = p.boostLeft = p.boostWait = p.fireWait = p.driftTime = p.kick = p.weaponLeft = 0;
+    p.stamina = 1; p.heat = 0; p.tired = p.hot = false; p.hurtBy = {}; p.ramWait = 0;
     p.weapon = 'gun';
     p.hp = MAX_HP; p.alive = true; p.shield = SHIELD; p.drifting = false;
     this.events.push({ type: 'spawn', id: p.id });
@@ -140,7 +153,7 @@ export class Sim {
   step() {
     if (!this.over) {
       this.left -= STEP;
-      if (this.left <= 0 || this.planes.some((p) => p.score >= MATCH_SCORE)) {
+      if (this.left <= 0) {
         this.left = Math.max(0, this.left);
         this.over = true;
         this.events.push({ type: 'end' });
@@ -150,6 +163,7 @@ export class Sim {
       if (p.alive) this.fly(p);
       else if ((p.respawn -= STEP) <= 0) this.spawn(p);
     }
+    this.ram();
     this.moveAirship();
     this.moveBullets();
     this.movePickups();
@@ -161,6 +175,10 @@ export class Sim {
     p.shield = Math.max(0, p.shield - STEP);
     p.fireWait = Math.max(0, p.fireWait - STEP);
     p.kick = Math.max(0, p.kick - STEP);
+    p.ramWait = Math.max(0, p.ramWait - STEP);
+    // Guns only cool while the trigger is released: hold it and they stay jammed.
+    if (!i.fire) p.heat = Math.max(0, p.heat - STEP / COOL_TIME);
+    if (p.heat <= 0) p.hot = false;
     if (p.weapon !== 'gun' && (p.weaponLeft -= STEP) <= 0) p.weapon = 'gun';
 
     // Boost: one fixed burst, then a wait before the next one.
@@ -180,7 +198,12 @@ export class Sim {
     const turn = clamp(i.turn);
     const out = Math.max(-p.x, -p.y, p.x - WORLD, p.y - WORLD, 0);
     const was = p.drifting;
-    p.drifting = i.drift && out <= 0;
+    // Drifting uses up a bar. Holding the key does not work: once the bar runs
+    // dry the plane has to fly straight for a while.
+    if (p.stamina <= 0) p.tired = true;
+    if (p.tired && p.stamina >= 0.5 && !i.drift) p.tired = false;
+    p.drifting = i.drift && !p.tired && out <= 0;
+    p.stamina = clamp(p.stamina + (p.drifting ? -STEP / tune.driftMax : i.drift ? 0 : STEP / tune.driftFill), 0, 1);
 
     let want: number, path = 0;
     if (p.drifting) {
@@ -218,7 +241,7 @@ export class Sim {
       : i.thrust > 0 ? tune.cruise + (tune.fast - tune.cruise) * i.thrust
       : tune.cruise + (tune.cruise - tune.slow) * i.thrust;
     const push = p.boostLeft > 0 ? tune.accel * 4 : p.drifting ? tune.accel * 0.35 : tune.accel;
-    const v = toward(speed, target * (p.drifting ? 0.9 : 1), push);
+    const v = toward(speed, target * (p.drifting ? 0.9 : 1) * (p.hp < LOW_HP ? 0.88 : 1), push);
     p.vx = Math.sin(dir) * v;
     p.vy = -Math.cos(dir) * v;
     p.x += p.vx * STEP;
@@ -226,7 +249,7 @@ export class Sim {
     const fx = Math.sin(p.h), fy = -Math.cos(p.h);
     p.slip = p.vx * -fy + p.vy * fx;
 
-    if (i.fire && p.fireWait <= 0 && !this.over) this.shoot(p, fx, fy);
+    if (i.fire && p.fireWait <= 0 && !p.hot && !this.over) this.shoot(p, fx, fy);
   }
 
   // Bullets go where the nose points, so you can shoot sideways in a drift.
@@ -234,12 +257,19 @@ export class Sim {
     const w = p.weapon;
     p.fireWait = tune.fireDelay * (w === 'rapid' ? 0.5 : w === 'triple' ? 1.3 : w === 'rocket' ? 3.6 : 1);
     p.gun = -p.gun;
+    if (w !== 'rocket') {
+      // Firing in a drift heats the guns twice as fast.
+      p.heat += (tune.fireDelay / tune.heatTime) * (w === 'rapid' ? 0.4 : 1) * (p.drifting ? 2 : 1);
+      if (p.heat >= 1) { p.heat = 1; p.hot = true; this.events.push({ type: 'hot', id: p.id }); }
+    }
+    const spray = p.drifting ? (this.rng() - 0.5) * 0.3 : 0; // sliding guns are not steady
     const own = Math.max(0, p.vx * fx + p.vy * fy) * 0.5;
     for (const a of w === 'triple' ? [-0.16, 0, 0.16] : [0]) {
-      const s = Math.sin(p.h + a), c = -Math.cos(p.h + a), v = (w === 'rocket' ? 330 : tune.bulletSpeed) + own;
+      const s = Math.sin(p.h + a + spray), c = -Math.cos(p.h + a + spray), v = (w === 'rocket' ? 330 : tune.bulletSpeed) + own;
       const side = w === 'triple' ? 0 : 5 * p.gun;
       const x = p.x + fx * 12 - fy * side, y = p.y + fy * 12 + fx * side;
-      this.bullets.push({ owner: p.id, x, y, px: x, py: y, vx: s * v, vy: c * v, life: w === 'rocket' ? 1.7 : tune.bulletLife, rocket: w === 'rocket' });
+      const life = w === 'rocket' ? 0.95 : tune.bulletLife;
+      this.bullets.push({ owner: p.id, x, y, px: x, py: y, vx: s * v, vy: c * v, life, full: life, sharp: !p.drifting && Math.abs(p.spin) < 1.2, rocket: w === 'rocket' });
       this.events.push({ type: 'shot', id: p.id, x, y, rocket: w === 'rocket' });
     }
   }
@@ -247,9 +277,9 @@ export class Sim {
   /** Bullets bend slightly towards a target in front of them, rockets a lot. */
   private bend(b: Bullet) {
     const own = this.planes[b.owner];
-    if (!own) return;
+    if (!own || (!b.sharp && !b.rocket)) return;
     const rate = b.rocket ? 4.6 : tune.assist * (own.bot ? 0.35 : 1);
-    const reach = b.rocket ? 420 : 240, cone = b.rocket ? 1.2 : 0.42;
+    const reach = b.rocket ? 320 : 190, cone = b.rocket ? 1.1 : 0.3;
     const dir = Math.atan2(b.vx, -b.vy);
     let best = reach, off = 0;
     const look = (x: number, y: number, vx: number, vy: number) => {
@@ -282,33 +312,59 @@ export class Sim {
       for (const p of this.planes) {
         if (!p.alive || p.id === b.owner || b.life <= 0) continue;
         if (Math.hypot(p.x - b.x, p.y - b.y) > HIT_RADIUS) continue;
+        const near = b.life / b.full;
         b.life = 0;
         if (b.rocket) this.events.push({ type: 'blast', x: b.x, y: b.y });
         if (p.shield > 0) continue;
-        this.hurt(p, b);
+        this.hurt(p, b, near);
       }
     }
     this.bullets = this.bullets.filter((b) => b.life > 0);
   }
 
-  private hurt(p: Plane, b: Bullet) {
-    p.hp -= b.rocket ? 3 : 1;
+  /** Close shots hurt more, and so do shots into the tail. */
+  private hurt(p: Plane, b: Bullet, near: number) {
+    const tail = !b.rocket && Math.abs(wrap(Math.atan2(b.vx, -b.vy) - p.h)) < 0.6;
+    const amount = b.rocket ? ROCKET_DAMAGE : tune.damage * (0.5 + 0.5 * Math.min(1, near + 0.15)) * (tail ? 1.5 : 1);
     p.vx += b.vx * 0.04; p.vy += b.vy * 0.04;
-    const e = { id: p.id, by: b.owner, x: p.x, y: p.y };
-    if (p.hp > 0) { this.events.push({ type: 'hit', ...e }); return; }
+    this.damage(p, Math.max(1, Math.round(amount)), b.owner, tail);
+  }
+
+  private damage(p: Plane, amount: number, by: number, tail = false) {
+    const real = Math.min(amount, p.hp), k = this.planes[by];
+    p.hp -= real;
+    if (k) { k.dealt += real; p.hurtBy[by] = (p.hurtBy[by] ?? 0) + real; }
+    this.events.push({ type: 'hit', id: p.id, by, x: p.x, y: p.y, amount, tail });
+    if (p.hp > 0) return;
     p.alive = false;
     p.respawn = RESPAWN;
     p.deaths++;
     p.streak = 0;
-    const k = this.planes[b.owner];
     if (k && !this.over) {
-      k.score++;
+      k.kills++;
       k.streak = k.lastKill - this.left < 5 && k.streak > 0 ? k.streak + 1 : 1;
       k.lastKill = this.left;
-      if (k.alive) k.hp = Math.min(MAX_HP, k.hp + 1); // a small reward for staying in the fight
+      k.score += POINTS.kill + POINTS.streak * Math.min(4, k.streak - 1);
+      if (k.alive) k.hp = Math.min(MAX_HP, k.hp + 15); // a small reward for staying in the fight
+      for (const [id, d] of Object.entries(p.hurtBy)) if (+id !== by && d >= 30) this.planes[+id].score += POINTS.assist;
     }
-    this.events.push({ type: 'kill', ...e });
+    this.events.push({ type: 'kill', id: p.id, by, x: p.x, y: p.y });
     if (this.rng() < 0.55) this.drop(p.x, p.y);
+  }
+
+  /** Planes that crash into each other both take damage and bounce apart. */
+  private ram() {
+    for (const a of this.planes) for (const b of this.planes) {
+      if (b.id <= a.id || !a.alive || !b.alive || a.shield > 0 || b.shield > 0 || a.ramWait > 0 || b.ramWait > 0) continue;
+      const dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy) || 1;
+      if (d > 17) continue;
+      a.ramWait = b.ramWait = 0.7;
+      a.vx -= (dx / d) * 130; a.vy -= (dy / d) * 130;
+      b.vx += (dx / d) * 130; b.vy += (dy / d) * 130;
+      this.events.push({ type: 'ram', x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+      this.damage(a, RAM_DAMAGE, b.id);
+      this.damage(b, RAM_DAMAGE, a.id);
+    }
   }
 
   // ---- crates --------------------------------------------------------------
@@ -359,15 +415,17 @@ export class Sim {
     for (const p of this.planes) { const d = Math.hypot(p.x - z.x, p.y - z.y); if (p.alive && p.shield <= 0 && d < best) { best = d; t = p; } }
     if (!t) return;
     const a = angleTo(z, t) + (this.rng() - 0.5) * 0.25;
-    this.bullets.push({ owner: -1, x: z.x, y: z.y, px: z.x, py: z.y, vx: Math.sin(a) * 260, vy: -Math.cos(a) * 260, life: 1.2, rocket: false });
+    this.bullets.push({ owner: -1, x: z.x, y: z.y, px: z.x, py: z.y, vx: Math.sin(a) * 260, vy: -Math.cos(a) * 260, life: 0.95, full: 0.95, sharp: false, rocket: false });
   }
   private hurtAirship(b: Bullet) {
     const z = this.zep;
-    z.hp -= b.rocket ? 5 : 1;
+    const amount = Math.min(z.hp, b.rocket ? ROCKET_DAMAGE * 1.5 : tune.damage);
+    z.hp -= amount;
+    this.planes[b.owner].dealt += amount;
     if (b.rocket) this.events.push({ type: 'blast', x: b.x, y: b.y });
-    if (z.hp > 0) { this.events.push({ type: 'zepHit', by: b.owner, x: b.x, y: b.y }); return; }
+    if (z.hp > 0) { this.events.push({ type: 'zepHit', by: b.owner, x: b.x, y: b.y, amount: Math.round(amount) }); return; }
     z.alive = false; z.wait = ZEP.again;
-    if (!this.over) this.planes[b.owner].score += ZEP.score;
+    if (!this.over) this.planes[b.owner].score += POINTS.zep;
     for (let i = 0; i < 3; i++) this.drop(z.x + (i - 1) * 45, z.y + (this.rng() - 0.5) * 60);
     this.events.push({ type: 'zepDown', by: b.owner, x: z.x, y: z.y });
   }

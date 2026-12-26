@@ -182,6 +182,20 @@ function cloud(k: number) {
   return p.canvas();
 }
 
+/** Thick clouds that close off the edge of the map. */
+function puff(k: number) {
+  const w = 66 + (k % 3) * 9, h = 44 + (k % 2) * 5, p = new Px(w, h), r = makeRng(500 + k);
+  const lumps = Array.from({ length: 7 }, (_, i) => {
+    const t = i / 6, q = (0.2 + 0.13 * Math.sin(t * 3.14) + r() * 0.05) * h * 1.15;
+    return { x: q + t * (w - 2 * q), y: h - q - Math.sin(t * 3.14) * h * (0.22 + r() * 0.14), q };
+  }).sort((a, b) => a.y - b.y);
+  for (const l of lumps) p.disc(l.x, l.y, l.q, (dx, dy) => {
+    const s = -dy * 0.8 - dx * 0.45 + (r() - 0.5) * 0.12;
+    return s > 0.5 ? '#f3f2e6' : s > 0.02 ? '#dfe4de' : s > -0.5 ? '#c3cfd0' : '#a9b9bf';
+  });
+  return p.canvas();
+}
+
 /** Doubles a sprite while keeping its edges clean (Scale2x), three times over.
  *  Rotating the big copy keeps the small pixels tidy on screen. */
 export function smoothUp(c: HTMLCanvasElement): HTMLCanvasElement {
@@ -281,6 +295,7 @@ export function buildAtlas(): Atlas {
   Object.assign(art, { castle: castle(), church: church(), windmill: windmill(), ruin0: ruin(1), ruin1: ruin(4), rock0: rock(1), rock1: rock(5), hay: hay() });
   for (let i = 0; i < BLADE_FRAMES; i++) art['blades' + i] = blades(i);
   for (const k of PICKUPS) art['crate_' + k] = crate(k);
+  for (let i = 0; i < 6; i++) art['puff' + i] = puff(i);
   for (let i = 0; i < 4; i++) art['cloud' + i] = cloud(i);
   for (const g of GLYPHS) art['g_' + g] = glyph(g);
 

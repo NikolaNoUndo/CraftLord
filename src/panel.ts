@@ -13,15 +13,19 @@ const ROWS: [keyof Tune, string, number, number, number][] = [
   ['driftAngle', 'Ugao nosa u driftu', 30, 170, 5],
   ['driftSwing', 'Ulazak u drift', 1, 12, 0.2],
   ['driftKick', 'Guranje posle drifta', 0, 300, 10],
+  ['driftMax', 'Trajanje drifta', 0.3, 4, 0.05],
+  ['driftFill', 'Punjenje drifta', 0.3, 6, 0.1],
   ['boostSpeed', 'Brzina boosta', 200, 800, 10],
   ['boostTime', 'Trajanje boosta', 0.2, 2, 0.05],
   ['boostDelay', 'Čekanje na boost', 0, 6, 0.1],
   ['fireDelay', 'Čekanje na pucanj', 0.05, 0.6, 0.01],
+  ['heatTime', 'Pucanje do pregrevanja', 0.5, 8, 0.1],
+  ['damage', 'Šteta po metku', 2, 40, 1],
   ['bulletSpeed', 'Brzina metka', 300, 1200, 10],
-  ['bulletLife', 'Domet metka', 0.3, 1.5, 0.05],
+  ['bulletLife', 'Domet metka', 0.15, 1.2, 0.01],
   ['assist', 'Pomoć pri nišanjenju', 0, 6, 0.1],
 ];
-const KEY = 'craftlord-tune-3';
+const KEY = 'craftlord-tune-4';
 
 export function setupPanel() {
   const panel = document.getElementById('panel')!, rows = document.getElementById('rows')!, note = document.getElementById('note')!;

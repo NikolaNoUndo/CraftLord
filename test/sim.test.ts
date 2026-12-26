@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import { Bot } from '../src/sim/bot';
-import { MATCH_SCORE, MAX_HP, WORLD, ZEP, tune } from '../src/sim/config';
+import { MAX_HP, POINTS, WORLD, tune } from '../src/sim/config';
 import { Sim, wrap } from '../src/sim/sim';
 
 function solo() {
@@ -57,17 +57,17 @@ test('boost fires once, then must wait', () => {
 });
 
 test('holding fire respects the delay', () => {
-  const { s, p, run } = solo(); p.input.fire = true; run(2);
+  const { s, p, run } = solo(); p.input.fire = true; run(1.4);
   const n = s.events.filter((e) => e.type === 'shot').length;
-  expect(n).toBeGreaterThan(10); expect(n).toBeLessThanOrEqual(2 / tune.fireDelay + 1);
+  expect(n).toBeGreaterThan(8); expect(n).toBeLessThanOrEqual(1.4 / tune.fireDelay + 1);
 });
 
 test('shooting down a plane scores and it comes back', () => {
   const { s, p, run } = solo();
-  const e = s.add('E', false); e.shield = 0; e.hp = 2;
-  e.x = p.x + 14; e.y = p.y - 160; e.h = 0; e.vx = 0; e.vy = -tune.cruise;
+  const e = s.add('E', false); e.shield = 0; e.hp = 15;
+  e.x = p.x + 14; e.y = p.y - 120; e.h = 0; e.vx = 0; e.vy = -tune.cruise;
   p.input.fire = true; run(0.8);
-  expect(e.alive).toBe(false); expect(p.score).toBe(1);
+  expect(e.alive).toBe(false); expect(p.kills).toBe(1); expect(p.score).toBe(POINTS.kill);
   p.input.fire = false; run(2.2);
   expect(e.alive).toBe(true); expect(e.hp).toBe(MAX_HP);
 });
@@ -84,11 +84,11 @@ test('crates change the weapon for a while', () => {
 test('the airship can be shot down for bonus points', () => {
   const s = new Sim(5), p = s.add('P', false);
   s.zep.wait = 0; s.step(); expect(s.zep.alive).toBe(true);
-  for (let i = 0; i < ZEP.hp; i++) {
-    s.bullets.push({ owner: 0, x: s.zep.x, y: s.zep.y, px: 0, py: 0, vx: 1, vy: 0, life: 1, rocket: false });
+  for (let i = 0; i < 60 && s.zep.alive; i++) {
+    s.bullets.push({ owner: 0, x: s.zep.x, y: s.zep.y, px: 0, py: 0, vx: 1, vy: 0, life: 1, full: 1, sharp: false, rocket: false });
     p.hp = MAX_HP; s.step();
   }
-  expect(s.zep.alive).toBe(false); expect(p.score).toBe(ZEP.score);
+  expect(s.zep.alive).toBe(false); expect(p.score).toBe(POINTS.zep);
 });
 
 test('nobody escapes the map, even at full boost', () => {
@@ -108,7 +108,47 @@ test('a full match of bots: lively, finite, repeatable, ends with a result', () 
   const a = play(7), b = play(7);
   expect(a.over).toBe(true);
   expect(a.planes.reduce((n, p) => n + p.deaths, 0)).toBeGreaterThan(20);
-  expect(Math.max(...a.planes.map((p) => p.score))).toBeLessThanOrEqual(MATCH_SCORE + ZEP.score);
+  expect(a.left).toBe(0);
   expect(a.planes.every((p) => Number.isFinite(p.x + p.y + p.h))).toBe(true);
   expect(a.planes.map((p) => [p.x, p.score])).toEqual(b.planes.map((p) => [p.x, p.score]));
+});
+
+test('guns overheat and bullets have a short range', () => {
+  const { s, p, run } = solo(); p.input.fire = true; run(3);
+  expect(s.events.some((e) => e.type === 'hot')).toBe(true);
+  p.input.fire = false; run(1.5); expect(p.hot).toBe(false);
+  p.input.fire = true; s.step(); const b = s.bullets.at(-1)!, x = b.x, y = b.y; p.input.fire = false;
+  while (b.life > 0) s.step();
+  expect(Math.hypot(b.x - x, b.y - y)).toBeLessThan(230);
+});
+
+test('drift runs out when the key is just held down', () => {
+  const { p, run } = solo(); p.input.drift = true; p.input.turn = 1; run(1.2);
+  expect(p.drifting).toBe(false); run(5); expect(p.drifting).toBe(false);
+  p.input.drift = false; run(1.1); p.input.drift = true; run(0.1); expect(p.drifting).toBe(true);
+});
+
+test('tail shots and close shots do more damage, ramming hurts both', () => {
+  const s = new Sim(2), a = s.add('A', false), b = s.add('B', false);
+  const shot = (h: number, life: number) => {
+    Object.assign(b, { x: 500, y: 500, h, vx: 0, vy: 0, hp: MAX_HP, shield: 0, alive: true }); a.x = a.y = 1200; a.shield = 0;
+    s.bullets = [{ owner: 0, x: 500, y: 510, px: 0, py: 0, vx: 0, vy: -100, life, full: 1, sharp: false, rocket: false }]; s.step();
+    return MAX_HP - b.hp;
+  };
+  expect(shot(0, 0.9)).toBeGreaterThan(shot(3.1, 0.9)); expect(shot(3.1, 0.9)).toBeGreaterThan(shot(3.1, 0.1));
+  Object.assign(a, { x: 500, y: 500, hp: MAX_HP, shield: 0 }); Object.assign(b, { x: 508, y: 500, hp: MAX_HP, shield: 0 }); s.step();
+  expect(a.hp).toBeLessThan(MAX_HP); expect(b.hp).toBeLessThan(MAX_HP);
+});
+
+test('holding shift, turning and shooting does not win', () => {
+  let place = 0, score = 0, best = 0;
+  for (let seed = 1; seed <= 8; seed++) {
+    const s = new Sim(seed), me = s.add('ME', false), crew: Bot[] = [];
+    [0.6, 0.4, 0.55, 0.3, 0.5, 0.35, 0.25].forEach((k, i) => crew.push(new Bot(s, s.add('B' + i, true), k, crew)));
+    while (!s.over) { Object.assign(me.input, { drift: true, turn: 1, fire: true, thrust: 1 }); for (const b of crew) b.think(1 / 60); s.step(); s.events.length = 0; }
+    const order = [...s.planes].sort((a, b) => b.score - a.score);
+    place += order.indexOf(me) + 1; score += me.score; best += order[0].score;
+  }
+  console.log('CHEAT place', place / 8, 'score', score / 8, 'best', best / 8);
+  expect(place / 8).toBeGreaterThan(6);
 });

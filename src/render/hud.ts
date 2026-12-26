@@ -1,5 +1,5 @@
 // The HUD is drawn on its own low-res canvas, so its pixels match the world.
-import { MAX_HP, WEAPON_TIME, WORLD, ZEP, tune } from '../sim/config';
+import { LOW_HP, MAX_HP, WEAPON_TIME, WORLD, ZEP, tune } from '../sim/config';
 import { type Plane, type Sim, angleTo, wrap } from '../sim/sim';
 import { LIVERIES, PICK_COLOR } from './sprites';
 import type { View } from './view';
@@ -62,7 +62,10 @@ export class Hud {
   /** Big words in the middle of the screen: DUPLO!, CEPELIN!... */
   shout(text: string, color: string) { this.big = { text, color, left: 1.5 }; }
   hurt() { this.pain = 0.3; }
-  reset() { this.feed = []; this.big = undefined; }
+  private pops: { x: number; y: number; text: string; color: string; left: number; rise: number }[] = [];
+  /** A number that floats up from a place on the map. */
+  pop(x: number, y: number, text: string, color: string) { this.pops.push({ x: x + (Math.random() - 0.5) * 18, y, text, color, left: 0.75, rise: 0 }); }
+  reset() { this.feed = []; this.pops = []; this.big = undefined; }
   resize(cssW: number, cssH: number, dpr: number) {
     const w = Math.round(cssW * dpr), h = Math.round(cssH * dpr), px = Math.max(1, Math.round(Math.min(h / 250, w / 330))), c = this.canvas;
     c.width = Math.ceil(w / px); c.height = Math.ceil(h / px);
@@ -84,7 +87,7 @@ export class Hud {
 
     // Health bars on screen, arrows for whoever is just outside of it.
     const m = at(me.x, me.y), lost: { d: number; s: ReturnType<typeof at>; col: string; r: number }[] = [];
-    let aim: Plane | undefined, best = 330;
+    let aim: Plane | undefined, best = tune.bulletSpeed * tune.bulletLife + 40;
     for (const p of sim.planes) {
       if (p === me || !p.alive) continue;
       const s = at(p.x, p.y), col = LIVERIES[p.id % LIVERIES.length].light, d = Math.hypot(p.x - me.x, p.y - me.y);
@@ -110,26 +113,37 @@ export class Hud {
     this.mark -= dt;
 
     // Own state.
-    const y = H - 14;
-    this.text('AVION', 8, y - 28, DIM); this.bar(56, y - 26, MAX_HP, me.alive ? me.hp / MAX_HP : 0, me.hp <= 3 ? '#e2553d' : '#9dbb62');
+    const y = H - 14, low = me.hp < LOW_HP, blink = Math.floor(sim.left * 6) % 2 === 0;
+    ctx.fillStyle = '#0c110f99'; ctx.fillRect(4, y - 44, 143, 60);
+    this.text('AVION', 8, y - 42, DIM); this.bar(56, y - 40, 10, me.alive ? me.hp / MAX_HP : 0, low ? '#e2553d' : '#9dbb62');
+    this.text(String(Math.ceil(me.alive ? me.hp : 0)), 120, y - 42, low && blink ? '#e2553d' : PAPER);
     const boost = me.boostLeft > 0 ? me.boostLeft / tune.boostTime : 1 - me.boostWait / Math.max(0.01, tune.boostDelay);
-    this.text('BOOST', 8, y - 14, DIM); this.bar(56, y - 12, 8, boost, me.boostLeft > 0 ? '#eafcff' : boost >= 1 ? '#6fc0cf' : '#47707c');
-    if (me.weapon === 'gun') { this.text('TOP', 8, y, DIM); this.bar(56, y + 2, 8, 1 - me.fireWait / Math.max(0.01, tune.fireDelay), '#e8b84f'); }
-    else { this.text(WEAPONS[me.weapon], 8, y, PICK_COLOR[me.weapon]); this.bar(66, y + 2, 7, me.weaponLeft / WEAPON_TIME, PICK_COLOR[me.weapon]); }
-    if (me.drifting && me.alive) this.text('DRIFT', W / 2, H - 22, me.driftTime > 0.25 ? '#ffc857' : DIM, 0.5);
+    this.text('BOOST', 8, y - 28, DIM); this.bar(56, y - 26, 10, boost, me.boostLeft > 0 ? '#eafcff' : boost >= 1 ? '#6fc0cf' : '#47707c');
+    this.text('DRIFT', 8, y - 14, me.tired ? '#e2553d' : DIM); this.bar(56, y - 12, 10, me.stamina, me.tired ? '#a5503f' : me.drifting ? '#ffe9a8' : '#d9a441');
+    this.text('TOP', 8, y, me.hot ? '#e2553d' : DIM); this.bar(56, y + 2, 10, me.heat, me.hot ? (blink ? '#ff8a5c' : '#e2553d') : me.heat > 0.65 ? '#e2553d' : '#e8b84f');
+    if (me.weapon !== 'gun') { this.text(WEAPONS[me.weapon], 152, y, PICK_COLOR[me.weapon]); this.bar(156 + WEAPONS[me.weapon].length * 8, y + 2, 5, me.weaponLeft / WEAPON_TIME, PICK_COLOR[me.weapon]); }
+    if (me.alive && me.hot) this.text('PREGREJANO, PUSTI OKIDAČ', W / 2, H * 0.68, blink ? '#ff8a5c' : '#e2553d', 0.5);
+    else if (me.alive && me.tired && me.input.drift) this.text('DRIFT PRAZAN, PUSTI SHIFT', W / 2, H * 0.68, '#d9a441', 0.5);
 
-    // Clock and score: the best three, and you.
-    const t = Math.ceil(sim.left), low = t <= 20 && t % 2 === 0;
-    this.text(Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'), W / 2, 6, low ? '#e2553d' : PAPER, 0.5);
-    const order = ranking(sim);
+    // Clock and leaderboard.
+    const t = Math.ceil(sim.left), late = t <= 20 && t % 2 === 0;
+    this.text(Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'), W / 2, 6, late ? '#e2553d' : PAPER, 0.5);
+    const order = ranking(sim), rows = H < 230 ? 4 : 8;
     let row = 0;
-    order.forEach((p, i) => {
-      if (i > 2 && p !== me) return;
+    ctx.fillStyle = '#0c110f99'; ctx.fillRect(4, 4, 131, rows * 11 + 4);
+    order.forEach((p, i) => { // everybody, or on small screens the best and you
+      if (i >= rows - 1 && p !== me && rows < 8) return;
       const l = LIVERIES[p.id % LIVERIES.length], q = 9 + row++ * 11;
       ctx.fillStyle = INK; ctx.fillRect(8, q, 7, 7);
       ctx.fillStyle = l.main; ctx.fillRect(9, q + 1, 5, 5);
-      this.text((i + 1) + ' ' + p.name.padEnd(6) + String(p.score).padStart(3), 19, q - 3, p === me ? PAPER : DIM);
+      this.text((i + 1) + ' ' + p.name.padEnd(8) + String(p.score).padStart(4), 19, q - 3, p === me ? '#ffc857' : DIM);
     });
+    for (const n of this.pops) { // damage numbers float up from the plane that was hit
+      n.left -= dt; n.rise += dt * 34;
+      const s = at(n.x, n.y);
+      if (n.left > 0 && !s.behind) this.text(n.text, s.x, s.y - 24 - n.rise, n.color, 0.5);
+    }
+    this.pops = this.pops.filter((n) => n.left > 0);
     this.feed.forEach((f, i) => { f.left -= dt; if (f.left > 0) this.text(f.text, W - 8, 6 + i * 11, f.color, 1); });
 
     if (!me.alive) this.text('OBOREN! ' + Math.max(1, Math.ceil(me.respawn)), W / 2, H * 0.4, '#ffc857', 0.5);

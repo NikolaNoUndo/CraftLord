@@ -1,6 +1,6 @@
 // What every way of drawing the game shares: camera, particles, screen size.
 import * as THREE from 'three';
-import { MAX_HP } from '../sim/config';
+import { LOW_HP, MAX_HP } from '../sim/config';
 import { type Plane, type Sim, wrap } from '../sim/sim';
 import type { Glyph } from './sprites';
 
@@ -113,8 +113,8 @@ export abstract class View {
       this.emit({ x: bx + r() * 10, y: by + r() * 10, vx: p.vx * 0.2, vy: p.vy * 0.2, max: 0.5, size: 6, glyphs: ['mid', 'light', 'light'], colors: [JET[0], SMOKE[0]] });
     if (p.weapon !== 'gun' && Math.random() < dt * 12)
       this.emit({ x: x + r() * 24, y: y + r() * 18, max: 0.4, size: 8, glyphs: ['plus', 'dot'], colors: GOLD });
-    if (p.hp <= MAX_HP / 2 && Math.random() < dt * (p.hp <= 2 ? 34 : 13))
-      this.emit({ x: x + r() * 6, y: y + r() * 6, vz: 12, max: 0.8, size: 6, colors: p.hp <= 2 && Math.random() < 0.4 ? FIRE : SMOKE });
+    if (p.hp <= MAX_HP / 2 && Math.random() < dt * (p.hp < LOW_HP ? 40 : 14))
+      this.emit({ x: x + r() * 6, y: y + r() * 6, vz: 12, max: 0.8, size: 6, colors: p.hp < LOW_HP && Math.random() < 0.5 ? FIRE : SMOKE });
     return v;
   }
 
@@ -191,9 +191,10 @@ export abstract class View {
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0);
     mesh.count = Math.min(300, sim.bullets.length);
     for (let i = 0; i < mesh.count; i++) {
-      const b = sim.bullets[i], s = b.rocket ? 1.9 : b.owner < 0 ? 2 : 1;
+      const b = sim.bullets[i], tired = Math.min(1, b.life / b.full / 0.35); // shots shrink as they run out of range
+      const s = (b.rocket ? 1.9 : b.owner < 0 ? 2 : 1) * (0.5 + 0.5 * tired);
       q.setFromAxisAngle(up, Math.atan2(-b.vx, -b.vy));
-      m.compose(new THREE.Vector3(b.px + (b.x - b.px) * alpha, ALT + 1, b.py + (b.y - b.py) * alpha), q, new THREE.Vector3(s, s, b.owner < 0 ? 0.5 : 1));
+      m.compose(new THREE.Vector3(b.px + (b.x - b.px) * alpha, ALT + 1, b.py + (b.y - b.py) * alpha), q, new THREE.Vector3(s, s, (b.owner < 0 ? 0.5 : 1) * (0.4 + 0.6 * tired)));
       mesh.setMatrixAt(i, m);
       // Yours are yellow, everybody else's are red: easy to read in a fight.
       mesh.setColorAt(i, this.tint.set(b.owner === me.id ? '#ffe27a' : '#ff6a4d'));

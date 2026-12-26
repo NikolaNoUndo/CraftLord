@@ -13,7 +13,13 @@ npm run dev
 
 ## Igra
 
-Meč traje 3 minuta ili dok neko ne skupi 15 poena. Obaranje je 1 poen, cepelin 3. Baloni nose sanduke: trojka, rafal, rakete, popravka.
+Partija traje 3 minuta, a pobeđuje ko ima najviše poena.
+
+- Obaranje 100, niz obaranja +50 za svako sledeće, pomoć 40, cepelin 300.
+- Metak iz blizine pravi veću štetu, a pogodak u rep još 50% veću. Sudar šteti obojici.
+- Puške se greju. Hlade se samo dok ne držiš okidač.
+- Drift troši traku koja se puni samo kad pustiš Shift.
+- Baloni nose sanduke: trojka, rafal, rakete, popravka.
 
 ## Kontrole
 
@@ -24,10 +30,28 @@ Meč traje 3 minuta ili dok neko ne skupi 15 poena. Obaranje je 1 poen, cepelin 
 | Shift ili desni klik | drift: brz okret, kad pustiš dobijaš ubrzanje |
 | Space | boost (sa čekanjem) |
 | E ili levi klik | pucanje (sa čekanjem) |
-| V | izgled: low poly / pixel / čist 2D |
-| C | kamera: prati avion / fiksna |
+| V | izgled: čist 2D / pixel / low poly |
+| C | kamera: prati avion / fiksna (ne važi za čist 2D) |
 | T | panel za podešavanje fizike |
 | P, M | pauza, zvuk |
+
+## Tileset
+
+`src/art/tileset.png` je slika 512x288, pločice su 32x32, po 16 u redu. Nacrtaj preko nje i igra je odmah koristi.
+
+| Red | Šta je |
+| --- | --- |
+| 0 | trava, 16 varijanti, bez providnosti |
+| 1 | suva livada |
+| 2 | tlo šume |
+| 3 | put |
+| 4, 5, 6 | njive: žito, strnjika, kupus |
+| 7 | voda |
+| 8 | most, 3 pločice široko |
+
+U redovima 1 do 7 kolona kaže koji su uglovi pločice pokriveni: 1 gore levo, 2 gore desno, 4 dole levo, 8 dole desno, sabrano. Kolona 15 je cela pločica, kolona 0 je prazna, a ostalo je providno.
+
+`python3 tools/make-tileset.py` vraća početni tileset. Raspored mape (reke, putevi, sela, njive) je na vrhu fajla `src/render/map.ts`.
 
 ## Gde je šta
 
@@ -37,6 +61,6 @@ Meč traje 3 minuta ili dok neko ne skupi 15 poena. Obaranje je 1 poen, cepelin 
 - `src/render/view.ts`: zajedničko za sve prikaze (kamera, efekti)
 - `src/render/scene.ts`: pixel i čist 2D prikaz
 - `src/render/poly.ts`: low poly prikaz i svi 3D modeli
-- `src/render/sprites.ts`, `map.ts`: privremeni sprajtovi i mapa
+- `src/render/sprites.ts`, `map.ts`: privremeni sprajtovi i slaganje mape od pločica
 
 U pixel prikazima je jedan piksel sprajta uvek jedan piksel igre, zato crtaj 1:1 (avion oko 27×25).

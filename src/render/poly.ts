@@ -128,7 +128,7 @@ export class PolyView extends View {
 
   // ---- world ---------------------------------------------------------------
   private addGround(map: GameMap) {
-    const N = 112, S = WORLD / N, rnd = noise(21), pos: number[] = [], col: number[] = [], c = new THREE.Color();
+    const N = 140, S = WORLD / N, rnd = noise(21), pos: number[] = [], col: number[] = [], c = new THREE.Color();
     const pal = {
       grass: ['#86b957', '#94c45c', '#79ab52', '#a5cb63'], forest: ['#4f9459', '#5a9f5c'],
       crop: ['#f6c24e', '#f0a94a', '#d7d860', '#f4d27a', '#c58fd0', '#ef8a5a'], path: ['#e8b98a', '#dca97c'], water: ['#3fa3c8', '#56b8d6', '#6cc9de'],
@@ -143,7 +143,7 @@ export class PolyView extends View {
       const x = (a[0] + b[0] + d[0]) / 3, y = (a[2] + b[2] + d[2]) / 3;
       const q = Math.min(W4 - 1, y >> 2) * W4 + Math.min(W4 - 1, x >> 2), l = map.land[q], j = rnd(x * 1.7, y * 1.3);
       const set = l === LAND.water ? pal.water : l === LAND.path ? pal.path : l === LAND.forest ? pal.forest : pal.grass;
-      c.set(l === LAND.crop ? pal.crop[map.crop[q] % 6] : set[Math.floor(j * set.length * 0.999)]);
+      c.set(l === LAND.crop ? pal.crop[(map.crop[q] * 5) % 6] : set[Math.floor(j * set.length * 0.999)]);
       if (l === LAND.crop) c.multiplyScalar(0.94 + j * 0.08);
       pos.push(...a, ...b, ...d);
       for (let k = 0; k < 3; k++) col.push(c.r, c.g, c.b);
@@ -215,7 +215,7 @@ export class PolyView extends View {
   private addClouds() {
     const g = [0, 1, 2].map((k) => model(part(ball(17), '#fff4e6', [0, 0, 0], [k, 0.4, 0], [1.5, 0.62, 1]), part(ball(12), '#ffffff', [19, 2, 4], [0.5, k, 0], [1.2, 0.7, 1]), part(ball(11), '#ffe9d6', [-20, -2, -3], [0, 0.4, k], [1.3, 0.6, 1])));
     const mat = flatMaterial();
-    mat.emissive.set('#5a4a50');
+    mat.emissive.set('#140c14');
     for (let k = 0; k < 34; k++) {
       const m = new THREE.Mesh(g[k % 3], mat), far = k > 13;
       const a = k * 2.4, d = WORLD * (0.75 + (k % 5) * 0.14);
@@ -227,6 +227,17 @@ export class PolyView extends View {
       this.clouds.add(m);
     }
     this.scene.add(this.clouds);
+    // A closed bank of clouds round the edge of the island.
+    const spots: THREE.Matrix4[] = [], rnd = noise(61), per = 58;
+    for (let row = 0; row < 3; row++) for (let i = 0; i < per; i++) for (let side = 0; side < 4; side++) {
+      const t = (i + rnd(i * 1.9, side + row * 7)) / per, o = -14 + row * 62 + rnd(i * 2.3, side * 3 + row) * 34, u = -120 + t * (WORLD + 240);
+      const p = side === 0 ? [u, -o] : side === 1 ? [u, WORLD + o] : side === 2 ? [-o, u] : [WORLD + o, u], s = 1.25 + rnd(i * 0.9, side + 20) * 0.9 + row * 0.25;
+      spots.push(new THREE.Matrix4().compose(new THREE.Vector3(p[0], 4 + row * 7 + rnd(i * 3.1, side) * 12, p[1]), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), i * 1.7 + side), new THREE.Vector3(s, s, s)));
+    }
+    const bank = new THREE.InstancedMesh(g[0], mat, spots.length);
+    spots.forEach((m, i) => bank.setMatrixAt(i, m));
+    bank.frustumCulled = false;
+    this.scene.add(bank);
   }
 
   // ---- things that fly -----------------------------------------------------

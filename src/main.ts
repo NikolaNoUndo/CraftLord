@@ -6,7 +6,7 @@ import { Sound } from './audio';
 import { Controls } from './input';
 import { setupPanel } from './panel';
 import { Hud, WEAPONS, ranking } from './render/hud';
-import { buildMap } from './render/map';
+import { buildMap, loadTileset } from './render/map';
 import { PolyView } from './render/poly';
 import { PixelView } from './render/scene';
 import { LIVERIES, PICK_COLOR } from './render/sprites';
@@ -17,24 +17,24 @@ import { Sim } from './sim/sim';
 
 const $ = (id: string) => document.getElementById(id)!;
 const BOTS: [string, number][] = [['SOKO', 0.6], ['GAVRAN', 0.4], ['ORAO', 0.55], ['ČAVKA', 0.3], ['KOBAC', 0.5], ['SVRAKA', 0.35], ['VRABAC', 0.25]];
-const MODES: Mode[] = ['poly', 'pixel', 'flat'];
+const MODES: Mode[] = ['flat', 'pixel', 'poly'];
 
 // Let the title appear first; painting the map takes a moment.
 await new Promise((done) => setTimeout(done, 60));
 const gl = new THREE.WebGLRenderer({ canvas: $('world') as HTMLCanvasElement, antialias: false, powerPreference: 'high-performance' });
 gl.outputColorSpace = THREE.LinearSRGBColorSpace;
-const map = buildMap();
+const map = buildMap(await loadTileset());
 
 // One game, three ways to draw it. Each view is built the first time it is used.
 let pixelView: PixelView | undefined, polyView: PolyView | undefined;
-let view!: PixelView | PolyView, mode: Mode = 'poly';
+let view!: PixelView | PolyView, mode: Mode = 'flat';
 function setMode(m: Mode) {
   mode = m;
   if (m === 'poly') view = polyView ??= new PolyView(gl, map);
   else { pixelView ??= new PixelView(gl, map); pixelView.setFlat(m === 'flat'); view = pixelView; }
   resize();
   for (const b of document.querySelectorAll<HTMLButtonElement>('#modes button')) b.setAttribute('aria-pressed', String(b.dataset.mode === m));
-  try { localStorage.setItem('craftlord-mode', m); } catch { /* storage may be blocked */ }
+  try { localStorage.setItem('craftlord-mode-2', m); } catch { /* storage may be blocked */ }
 }
 
 const hud = new Hud($('hud') as HTMLCanvasElement);
@@ -48,8 +48,8 @@ function resize() {
 }
 addEventListener('resize', resize);
 let first: string | null = null;
-try { first = localStorage.getItem('craftlord-mode'); } catch { /* same */ }
-setMode(MODES.includes(first as Mode) ? (first as Mode) : 'poly');
+try { first = localStorage.getItem('craftlord-mode-2'); } catch { /* same */ }
+setMode(MODES.includes(first as Mode) ? (first as Mode) : 'flat');
 for (const b of document.querySelectorAll<HTMLButtonElement>('#modes button')) b.onclick = () => setMode(b.dataset.mode as Mode);
 
 const sim = new Sim((Math.random() * 1e9) | 0);
@@ -62,6 +62,7 @@ let state: 'title' | 'play' | 'pause' | 'end' = 'title', slow = 0, endWait = 0;
 function setState(s: typeof state) {
   state = s;
   $('title').hidden = s === 'play';
+  $('title').className = s;
   $('go').textContent = s === 'pause' ? 'Nastavi' : s === 'end' ? 'Još jednom' : 'Poleti';
   $('stage').classList.toggle('playing', s === 'play');
   controls.active = s === 'play';
@@ -69,18 +70,55 @@ function setState(s: typeof state) {
   sound.pause(s === 'pause');
 }
 function play() {
-  if (state !== 'pause') { sim.restart(); sim.events.length = 0; hud.reset(); hud.shout('OBORI 15!', '#ffc857'); }
+  if (state !== 'pause') { sim.restart(); sim.events.length = 0; hud.reset(); hud.shout('3 MINUTA!', '#ffc857'); }
+  me.name = playerName();
   $('result').textContent = '';
   setState('play');
   sound.start();
   (document.activeElement as HTMLElement | null)?.blur();
 }
+
+// ---- leaderboard -----------------------------------------------------------
+// The best results stay in this browser. A shared list for everybody needs a
+// server and comes together with multiplayer.
+interface Best { name: string; score: number; kills: number; date: string }
+const BEST = 'craftlord-best';
+function readBest(): Best[] {
+  try {
+    const list: unknown = JSON.parse(localStorage.getItem(BEST) ?? '[]');
+    return Array.isArray(list) ? list.filter((b) => b && Number.isFinite(b.score) && typeof b.name === 'string') : [];
+  } catch { return []; }
+}
+const nameBox = $('name') as HTMLInputElement;
+try { nameBox.value = localStorage.getItem('craftlord-name') ?? ''; } catch { /* storage may be blocked */ }
+function playerName() { return nameBox.value.trim().toUpperCase().slice(0, 8) || 'TI'; }
+nameBox.oninput = () => { try { localStorage.setItem('craftlord-name', nameBox.value); } catch { /* same */ } };
+
+function fill(id: string, rows: (string | number)[][], mark = -1) {
+  $(id).replaceChildren(...rows.map((cells, i) => {
+    const tr = document.createElement('tr');
+    if (i === mark) tr.className = 'me';
+    tr.append(...cells.map((c) => { const td = document.createElement('td'); td.textContent = String(c); return td; }));
+    return tr;
+  }));
+}
+function showBest(mark = -1) {
+  const list = readBest().slice(0, 5);
+  $('best').hidden = !list.length;
+  fill('best-rows', list.map((b, i) => [i + 1, b.name, b.score, b.kills, b.date]), mark);
+}
 function finish() {
   const order = ranking(sim), place = order.indexOf(me) + 1;
-  $('result').textContent = place === 1 ? `Pobeda! ${me.score} poena, nebo je tvoje.` : `${place}. mesto sa ${me.score} poena. Pobednik: ${order[0].name} (${order[0].score}).`;
+  $('result').textContent = place === 1 ? 'Pobeda! Nebo je tvoje.' : `${place}. mesto. Pobednik je ${order[0].name}.`;
+  fill('match-rows', order.map((p, i) => [i + 1, p.name, p.score, p.kills, p.deaths, Math.round(p.dealt)]), place - 1);
+  const now = new Date(), entry: Best = { name: me.name, score: me.score, kills: me.kills, date: `${now.getDate()}.${now.getMonth() + 1}.` };
+  const list = [...readBest(), entry].sort((a, b) => b.score - a.score).slice(0, 10);
+  try { localStorage.setItem(BEST, JSON.stringify(list)); } catch { /* same */ }
+  showBest(list.indexOf(entry));
   sound.fanfare();
   setState('end');
 }
+showBest();
 $('go').onclick = play;
 ($('go') as HTMLButtonElement).disabled = false;
 $('go').textContent = 'Poleti';
@@ -103,16 +141,18 @@ function react() {
     if (e.type === 'end') { if (live) endWait = 1.2; continue; }
     if (e.type === 'zepIn') { if (live) hud.shout('CEPELIN!', '#ffc857'); continue; }
     if (e.type === 'blast') { view.burst(e.x, e.y, 0.6); sound.boom(vol(e.x, e.y) * 0.6); continue; }
-    if (e.type === 'zepHit') { view.zepHit(); view.burst(e.x, e.y, 0); sound.hit(vol(e.x, e.y) * 0.6); if (e.by === me.id) hud.hitMark(); continue; }
+    if (e.type === 'zepHit') { view.zepHit(); view.burst(e.x, e.y, 0); sound.hit(vol(e.x, e.y) * 0.6); if (e.by === me.id) { hud.hitMark(); hud.pop(e.x, e.y, String(e.amount), '#ece6cf'); } continue; }
+    if (e.type === 'ram') { view.burst(e.x, e.y, 0.3); view.kick(6 * vol(e.x, e.y)); sound.boom(vol(e.x, e.y) * 0.4); continue; }
     if (e.type === 'zepDown') {
       for (let k = -2; k <= 2; k++) view.burst(e.x + Math.sin(sim.zep.h) * k * 26, e.y - Math.cos(sim.zep.h) * k * 26, 1);
       sound.boom(live ? 1 : 0); view.kick(8);
-      if (live) { hud.say(`${sim.planes[e.by].name} > CEPELIN +3`, '#ffc857'); if (e.by === me.id) { hud.shout('CEPELIN +3!', '#ffc857'); slow = 0.16; } }
+      if (live) { hud.say(`${sim.planes[e.by].name} > CEPELIN`, '#ffc857'); if (e.by === me.id) { hud.shout('CEPELIN +300!', '#ffc857'); slow = 0.16; } }
       continue;
     }
     const p = sim.planes[e.id], mine = p === me;
     if (e.type === 'shot') { view.muzzle(e.x, e.y); if (e.rocket) sound.rocket(vol(e.x, e.y)); else sound.shot(vol(e.x, e.y) * (mine ? 0.8 : 0.3)); if (mine) view.kick(0.4); }
-    else if (e.type === 'hit') { view.burst(e.x, e.y, 0); view.flash(e.id); sound.hit(vol(e.x, e.y)); if (mine) { view.kick(4); hud.hurt(); } if (e.by === me.id) hud.hitMark(); }
+    else if (e.type === 'hit') { view.burst(e.x, e.y, 0); view.flash(e.id); sound.hit(vol(e.x, e.y)); if (mine) { view.kick(4); if (live) { hud.hurt(); hud.pop(e.x, e.y, '-' + e.amount, '#ff6a4d'); } }
+      if (e.by === me.id && live) { hud.hitMark(); hud.pop(e.x, e.y, e.amount + (e.tail ? '!' : ''), e.tail ? '#ffc857' : '#ece6cf'); } }
     else if (e.type === 'kill') {
       view.burst(e.x, e.y, 1); sound.boom(vol(e.x, e.y)); view.kick(8 * vol(e.x, e.y));
       const by = e.by < 0 ? 'CEPELIN' : sim.planes[e.by].name;
@@ -122,6 +162,7 @@ function react() {
       view.sparkle(e.x, e.y);
       if (mine && live) { sound.pick(); hud.shout(WEAPONS[e.kind], PICK_COLOR[e.kind]); }
     } else if (mine && live && e.type === 'boost') { sound.boost(); view.kick(2.5); }
+    else if (mine && live && e.type === 'hot') sound.jam();
     else if (mine && live && e.type === 'kick') { sound.kick(); view.kick(2); }
   }
   sim.events.length = 0;

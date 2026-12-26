@@ -3,29 +3,42 @@
 <head>
 <meta charset="utf-8">
 <title>CraftLord</title>
-<meta name="claude:search" content="Playable prototype of CraftLord, an airplane dogfight game for the keyboard. Fly a biplane against seven bots: drift, boost, grab weapon crates, shoot down an airship, first to 15 wins. Switch between low poly 3D, tilted pixel art and plain 2D views. A side panel changes the flight physics live. In Serbian.">
+<meta name="claude:search" content="Playable prototype of CraftLord, an airplane dogfight game for the keyboard. Fly a biplane against seven bots: drift, boost, grab weapon crates, shoot down an airship, highest score after 3 minutes wins, with a leaderboard. Plain 2D pixel art seen from above, plus tilted and low poly 3D views. A side panel changes the flight physics live. In Serbian.">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 </head>
 <body>
 <div id="stage"><canvas id="world"></canvas><canvas id="hud"></canvas></div>
 <div id="title">
   <h1>CraftLord</h1>
-  <div class="dock">
+  <div id="board">
     <p id="result" role="status"></p>
+    <table id="match">
+      <thead><tr><th>#</th><th>Pilot</th><th>Poeni</th><th>Obaranja</th><th>Padovi</th><th>Šteta</th></tr></thead>
+      <tbody id="match-rows"></tbody>
+    </table>
+    <table id="best" hidden>
+      <caption>Tvoji najbolji rezultati</caption>
+      <thead><tr><th>#</th><th>Pilot</th><th>Poeni</th><th>Obaranja</th><th>Datum</th></tr></thead>
+      <tbody id="best-rows"></tbody>
+    </table>
+  </div>
+  <div class="dock">
     <div id="modes" role="group" aria-label="Izgled igre">
-      <button data-mode="poly" aria-pressed="true">Low poly</button>
+      <button data-mode="flat" aria-pressed="true">Čist 2D</button>
       <button data-mode="pixel" aria-pressed="false">Pixel</button>
-      <button data-mode="flat" aria-pressed="false">Čist 2D</button>
+      <button data-mode="poly" aria-pressed="false">Low poly</button>
     </div>
-    <button id="go" disabled>Učitavam</button>
+    <div class="start">
+      <label for="name">Ime pilota <input id="name" maxlength="8" autocomplete="off" spellcheck="false" placeholder="TI"></label>
+      <button id="go" disabled>Učitavam</button>
+    </div>
     <ul class="keys">
       <li><b>A D</b>skretanje</li>
       <li><b>W S</b>gas, kočnica</li>
-      <li><b>SHIFT</b>drift: brz okret, pusti za ubrzanje</li>
+      <li><b>SHIFT</b>drift, puni se kad pustiš</li>
       <li><b>SPACE</b>boost</li>
-      <li><b>E</b>ili klik, pucanje</li>
+      <li><b>E</b>ili klik, pucaj kratko da se ne pregreje</li>
       <li><b>V</b>izgled</li>
-      <li><b>C</b>kamera</li>
       <li><b>P</b>pauza</li>
       <li><b>M</b>zvuk</li>
     </ul>
