@@ -23,7 +23,7 @@ interface Bit {
   a?: number; c: RGB; hot?: number; //    strength, colour, how much it burns at birth
 }
 const STRIDE = 20, POOL = 1600, LIVE = 460, CHUNKS = 170, CSTRIDE = 16;
-const GOLD: RGB = [6, 3.5, 0.9], AMBER: RGB = [6.5, 2.7, 0.55], RED: RGB = [6.5, 1.15, 0.3];
+const GOLD: RGB = [6, 3.5, 0.9], AMBER: RGB = [6.5, 2.7, 0.55], RED: RGB = [7, 0.85, 0.2];
 const DEBRIS = { drag: 0.9, fall: 120 };
 const rnd = () => Math.random() - 0.5;
 /** A random direction, a little flattened, as the fight is seen from above. */
@@ -119,7 +119,7 @@ export class Effects {
           } else if(k.x<1.5){ float g=max(0.,exp(-r*r*4.6)-.0101); o=vec4(col.rgb*g*col.a*(1.-t)*(1.-t)*near,0.); }
           else if(k.x<2.5){ // sparks and tracers: a bright head and a tail of light
             float y=q.y*.5+.5, x=q.x/mix(.35,1.,y), body=y*y*smoothstep(1.,.93,y+x*x*.05), core=exp(-x*x*22.), halo=exp(-x*x*4.2)-.015;
-            o=vec4((col.rgb*(max(halo,0.)*.38+core*.7)+vec3(5.,4.6,3.8)*core*core*smoothstep(.45,.95,y))*body*col.a*(1.-t*t),0.);
+            o=vec4((col.rgb*(max(halo,0.)*.38+core*.7)+(col.rgb*.55+vec3(1.7,1.5,1.2))*core*core*smoothstep(.45,.95,y))*body*col.a*(1.-t*t),0.);
           } else if(k.x<3.5){ // a flame: q.y=1 at the nozzle, -1 at the tip
             float y=.5-q.y*.5, n=texture2D(uNoise,vec2(q.x*.12+k.z,k.z-y*.22+uNow*2.1)).r, n2=texture2D(uNoise,vec2(q.x*.2-k.z,-y*.4+uNow*3.4)).a;
             float w=mix(.42,.72,smoothstep(0.,.22,y))*pow(max(0.,1.-y),.65), x=abs(q.x+(n2-.5)*y*.7)/max(w,.02), s=smoothstep(1.15,.15,x+(n-.5)*y*1.3)*smoothstep(0.,.04,y);
