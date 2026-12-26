@@ -137,7 +137,7 @@ export class Sim {
   spawn(p: Plane) {
     const others = this.planes.filter((o) => o !== p && o.alive);
     let best = 1e9;
-    for (let i = 0; i < 14; i++) {
+    for (let i = 0; i < 40; i++) {
       const x = WORLD * (0.14 + 0.72 * this.rng()), y = WORLD * (0.14 + 0.72 * this.rng());
       let near = 400;
       for (const o of others) near = Math.min(near, Math.hypot(o.x - x, o.y - y));
@@ -400,8 +400,8 @@ export class Sim {
   }
   private movePickups() {
     if ((this.dropWait -= STEP) <= 0) {
-      this.dropWait = 3.2;
-      if (this.pickups.length < 9) this.drop(WORLD * (0.1 + 0.8 * this.rng()), WORLD * (0.1 + 0.8 * this.rng()));
+      this.dropWait = 1.6;
+      if (this.pickups.length < 20) this.drop(WORLD * (0.1 + 0.8 * this.rng()), WORLD * (0.1 + 0.8 * this.rng()));
     }
     for (const c of this.pickups) {
       c.life -= STEP;

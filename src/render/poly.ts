@@ -130,7 +130,7 @@ export class PolyView extends View {
   // ---- world ---------------------------------------------------------------
   /** Gentle hills wearing the same tiles as the 2D map. */
   private addGround(map: GameMap) {
-    const N = 120, S = WORLD / N, pos: number[] = [], uv: number[] = [], idx: number[] = [];
+    const N = 180, S = WORLD / N, pos: number[] = [], uv: number[] = [], idx: number[] = [];
     for (let j = 0; j <= N; j++) for (let i = 0; i <= N; i++) { pos.push(i * S, map.height(i * S, j * S), j * S); uv.push(i / N, 1 - j / N); }
     for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { const a = j * (N + 1) + i, d = a + N + 1; idx.push(a, d, a + 1, a + 1, d, d + 1); }
     const g = new THREE.BufferGeometry();
@@ -164,10 +164,12 @@ export class PolyView extends View {
       const luck = Math.sin(i * 127.1 + 3.7) * 43758.5453;
       if (wood && luck - Math.floor(luck) > 0.42) return; // thinned at random, not in rows
       const kind = p.kind.startsWith('tree') ? 'tree' + (i % 3) : p.kind.replace(/^(rust|bush|rock)\d/, '$1');
-      (lists[kind] ??= []).push({ x: p.x, y: p.y, s: wood ? 0.85 + r * 0.6 : /bush|rock|hay/.test(kind) ? 0.8 + r * 0.5 : 1 });
+      // Grouped by area, so whatever is off screen is not drawn.
+      (lists[kind + ':' + Math.floor(p.x / 480) + ':' + Math.floor(p.y / 480)] ??= []).push({ x: p.x, y: p.y, s: wood ? 0.85 + r * 0.6 : /bush|rock|hay/.test(kind) ? 0.8 + r * 0.5 : 1 });
     });
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), tint = new THREE.Color();
-    for (const [kind, list] of Object.entries(lists)) {
+    for (const [key, list] of Object.entries(lists)) {
+      const kind = key.split(':')[0];
       const mesh = new THREE.InstancedMesh(models[kind], flatMaterial(), list.length);
       list.forEach((p, i) => {
         const r = rnd(p.x * 0.31, p.y * 0.37), fixed = /castle|church|windmill/.test(kind);
@@ -178,7 +180,6 @@ export class PolyView extends View {
       });
       mesh.castShadow = true;
       mesh.receiveShadow = !/tree|pine|rust|bush/.test(kind);
-      mesh.frustumCulled = false;
       this.scene.add(mesh);
     }
   }
@@ -192,16 +193,16 @@ export class PolyView extends View {
       return g;
     };
     const g = [0, 1, 2].map(puff), mat = new THREE.MeshBasicMaterial({ vertexColors: true });
-    for (let k = 0; k < 12; k++) { // a few drift between the planes and the ground
+    for (let k = 0; k < 24; k++) { // a few drift between the planes and the ground
       const m = new THREE.Mesh(g[k % 3], mat);
-      m.position.set(((k * 0.618) % 1) * WORLD, 110 + (k % 3) * 26, ((k + 0.5) / 12) * WORLD);
+      m.position.set(((k * 0.618) % 1) * WORLD, 110 + (k % 3) * 26, ((k + 0.5) / 24) * WORLD);
       m.scale.setScalar(0.7 + (k % 3) * 0.2);
       m.rotation.y = k * 2.4;
       this.clouds.add(m);
     }
     this.scene.add(this.clouds);
     // A closed bank of clouds round the edge of the map, higher further out.
-    const rnd = noise(61), per = 24, up = new THREE.Vector3(0, 1, 0), lists: THREE.Matrix4[][] = [[], [], []];
+    const rnd = noise(61), per = 36, up = new THREE.Vector3(0, 1, 0), lists: THREE.Matrix4[][] = [[], [], []];
     for (let row = 0; row < 7; row++) for (let i = 0; i < per; i++) for (let side = 0; side < 4; side++) {
       const t = (i + rnd(i * 1.9, side + row * 7)) / per, o = -6 + row * 74 + rnd(i * 2.3, side * 3 + row) * 40, u = -420 + t * (WORLD + 840);
       const p = side === 0 ? [u, -o] : side === 1 ? [u, WORLD + o] : side === 2 ? [-o, u] : [WORLD + o, u], s = 1.9 + rnd(i * 0.9, side + 20) + row * 0.35;

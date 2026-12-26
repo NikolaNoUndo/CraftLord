@@ -79,7 +79,7 @@ export class PixelView extends View {
     // Sorted from north to south, so nearer sprites cover the ones behind.
     this.batch(map.props.map((p) => ({ ...p, sway: /tree|pine|rust/.test(p.kind) ? 1 : 0 })).sort((a, b) => a.y - b.y), true, 1);
     this.blades = this.batch([{ kind: 'blades0', ...map.mill }], true, 2);
-    const n = 12;
+    const n = 26;
     this.batch(Array.from({ length: n }, (_, k) => ({ kind: 'cloud' + (k % 4), x: ((k * 0.618) % 1) * WORLD, y: ((k + 0.5) / n) * WORLD, z: 26 })), false, 4);
     this.batch(cloudBank(30, 46), false, 4);
     this.crates = this.batch([], false, 5, 24);
