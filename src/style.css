@@ -147,7 +147,8 @@ body.hd { --ink: #161c20; --paper: #fbf4e2; --coral: #d9483b; --soft: #343c41; b
   .hd .keys b { padding: 0 7px; font-size: 12px; }
   .hd #name, .hd #go { height: 48px; }
   .hd #board { gap: 6px 14px; }
-  .hd th, .hd td { padding: 2px 6px; font-size: 13px; }
+  .hd th, .hd td { padding: 2px 5px; font-size: 13px; }
+  .hd #title.end { padding-right: 70px; }
   .hd th { font-size: 11px; }
   .hd #title.end h1 { display: none; }
 }
