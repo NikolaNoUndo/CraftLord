@@ -78,12 +78,13 @@ function paintNoise() {
 // ---- shapes of the land -------------------------------------------------------
 /** Rounds off the steps of the tile grid; strips keep their width. */
 function round(a: Float32Array, times: number) {
+  const row = new Float32Array(N + 5);
   const pass = (src: Float32Array, dst: Float32Array, one: number, line: number) => {
     for (let l = 0; l < N; l++) {
-      const o = l * line, at = (i: number) => src[o + clamp(i, 0, N - 1) * one];
-      let s = 0;
-      for (let t = -3; t <= 1; t++) s += at(t);
-      for (let i = 0; i < N; i++) { s += at(i + 2) - (i ? at(i - 3) : at(-3)); dst[o + i * one] = s / 5; }
+      const o = l * line;
+      for (let i = 0; i < N; i++) row[i + 2] = src[o + i * one];
+      row[0] = row[1] = row[2]; row[N + 2] = row[N + 3] = row[N + 1];
+      for (let i = 0, s = row[0] + row[1] + row[2] + row[3]; i < N; i++) { s += row[i + 4]; dst[o + i * one] = s / 5; s -= row[i]; }
     }
   };
   let b = new Float32Array(a.length);
@@ -101,7 +102,7 @@ function distance(a: Float32Array) {
     if (x < N - 1) { const w = a[i + 1] - 0.5; if (v > 0 !== w > 0) { const t = x + v / (v - w); near(i, x, y, t, y); near(i + 1, x + 1, y, t, y); } }
     if (y < N - 1) { const w = a[i + N] - 0.5; if (v > 0 !== w > 0) { const t = y + v / (v - w); near(i, x, y, x, t); near(i + N, x, y + 1, x, t); } }
   }
-  const look = (x: number, y: number, dx: number, dy: number) => { const p = x + dx, q = y + dy; if (p >= 0 && q >= 0 && p < N && q < N) near(y * N + x, x, y, sx[q * N + p], sy[q * N + p]); };
+  const look = (x: number, y: number, dx: number, dy: number) => { const p = x + dx, q = y + dy; if (p >= 0 && q >= 0 && p < N && q < N && sx[q * N + p] < 1e6) near(y * N + x, x, y, sx[q * N + p], sy[q * N + p]); };
   for (let y = 0; y < N; y++) { for (let x = 0; x < N; x++) { look(x, y, -1, 0); look(x, y, 0, -1); look(x, y, -1, -1); look(x, y, 1, -1); } for (let x = N - 1; x >= 0; x--) look(x, y, 1, 0); }
   for (let y = N - 1; y >= 0; y--) { for (let x = N - 1; x >= 0; x--) { look(x, y, 1, 0); look(x, y, 0, 1); look(x, y, 1, 1); look(x, y, -1, 1); } for (let x = 0; x < N; x++) look(x, y, -1, 0); }
   return a.map((v, i) => { const x = i % N, y = (i - x) / N; return clamp(Math.hypot(sx[i] - x, sy[i] - y) * 4, 0, FAR) * (v > 0.5 ? 1 : -1); });
@@ -149,11 +150,11 @@ export interface Land {
 }
 
 export function makeLand(map: GameMap): Land {
-  console.time('noise'); const { soft, grain, relief } = paintNoise(); console.timeEnd('noise'); console.time('land'); const river = course(map);
+  const { soft, grain, relief } = paintNoise(); const river = course(map);
   const only = (k: number) => Float32Array.from(map.land, (v) => (v === k ? 1 : 0));
   const road = only(LAND.path);
   for (let y = 0; y < 7; y++) for (let x = -11; x <= 11; x++) road[((map.bridge.y >> 2) + y - 3) * N + (map.bridge.x >> 2) + x] = 1; // the road goes on under the bridge
-  const chan = [distance(round(only(LAND.forest), 3)), distance(round(road, 8)), new Float32Array(N * N).fill(-FAR), distance(round(only(LAND.crop), 1))];
+  const chan = [distance(round(only(LAND.forest), 3)), distance(round(road, 6)), new Float32Array(N * N).fill(-FAR), distance(round(only(LAND.crop), 1))];
   for (const p of river) for (let y = Math.max(0, (p.y >> 2) - 22); y <= Math.min(N - 1, (p.y >> 2) + 22); y++) for (let x = Math.max(0, Math.floor(p.x / 4) - 22); x <= Math.min(N - 1, (p.x / 4) + 22); x++) {
     const i = y * N + x, d = p.half - Math.hypot(x * 4 + 2 - p.x, y * 4 + 2 - p.y); if (d > chan[2][i]) chan[2][i] = d;
   }
@@ -167,7 +168,7 @@ export function makeLand(map: GameMap): Land {
   for (let j = 0; j < C; j++) for (let i = 0; i < C; i++) h[j * C + i] = Math.max(0, map.height(i * S, j * S)) * 1.4;
   const blur = (a: Float32Array, r: number) => { for (const one of [1, C]) { const b = new Float32Array(a.length); for (let j = 0; j < C; j++) for (let i = 0; i < C; i++) { let s = 0; const c = one === 1 ? i : j, o = j * C + i - c * one; for (let t = -r; t <= r; t++) s += a[o + clamp(c + t, 0, C - 1) * one]; b[j * C + i] = s / (2 * r + 1); } a = b; } return a; };
   h = blur(blur(h, 2), 1);
-  const wide = blur(blur(h, 7), 7), dip = h.map((v, i) => clamp(0.5 + (wide[i] - v) / 14, 0, 1));
+  const wide = blur(h, 10), dip = h.map((v, i) => clamp(0.5 + (wide[i] - v) / 14, 0, 1));
   for (let j = 0; j < C; j++) for (let i = 0; i < C; i++) { const d = edge('water', i * S, j * S), k = j * C + i, t = step(d, -15, 1); h[k] = h[k] * (1 - step(d, -36, -2)) - 3.6 * t - 4.6 * step(d, -1, 14); }
   const height = (x: number, y: number) => bil(h, C, x / S, y / S);
 
@@ -187,12 +188,12 @@ export function makeLand(map: GameMap): Land {
   }
   const plain = (d: Uint8Array<ArrayBuffer>) => { const t = new THREE.DataTexture(d, N, N); t.needsUpdate = true; return { value: t }; };
 
-  const Q = WORLD >> 1, dark = new Uint8Array(Q * Q * 2);
-  for (let y = 0; y < Q; y++) for (let x = 0; x < Q; x++) dark[(y * Q + x) * 2 + 1] = bil(dip, C, (x * 2 + 1) / S, (y * 2 + 1) / S) * 255;
+  const Q = N, dark = new Uint8Array(Q * Q * 2);
+  for (let y = 0; y < Q; y++) for (let x = 0; x < Q; x++) dark[(y * Q + x) * 2 + 1] = bil(dip, C, (x * 4 + 2) / S, (y * 4 + 2) / S) * 255;
   const contact = new THREE.DataTexture(dark, Q, Q, THREE.RGFormat); contact.magFilter = contact.minFilter = THREE.LinearFilter; contact.unpackAlignment = 1; contact.needsUpdate = true;
   const shade: Land['shade'] = (x, y, r, k) => {
-    for (let j = Math.max(0, Math.floor((y - r) / 2)); j <= Math.min(Q - 1, (y + r) / 2); j++) for (let i = Math.max(0, Math.floor((x - r) / 2)); i <= Math.min(Q - 1, (x + r) / 2); i++) {
-      const d = Math.hypot(i * 2 + 1 - x, j * 2 + 1 - y) / r, q = (j * Q + i) * 2; if (d < 1) dark[q] = 255 - (255 - dark[q]) * (1 - k * (1 - d * d) ** 2);
+    for (let j = Math.max(0, Math.floor((y - r) / 4)); j <= Math.min(Q - 1, (y + r) / 4); j++) for (let i = Math.max(0, Math.floor((x - r) / 4)); i <= Math.min(Q - 1, (x + r) / 4); i++) {
+      const d = 1 - ((i * 4 + 2 - x) ** 2 + (j * 4 + 2 - y) ** 2) / (r * r), q = (j * Q + i) * 2; if (d > 0) dark[q] = 255 - (255 - dark[q]) * (1 - k * d * d);
     }
   };
 
@@ -206,7 +207,6 @@ export function makeLand(map: GameMap): Land {
     g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.BufferAttribute(nor, 3)); g.setIndex(index);
     const tile = new THREE.Mesh(g, mat); tile.receiveShadow = true; ground.push(tile);
   }
-  console.timeEnd('land');
   return { meshes: [...ground, water(river, { mask: { value: mask }, grain, relief })], river, grain, height, edge, sandy, shade };
 }
 
@@ -241,7 +241,7 @@ const groundMaterial = (tex: Record<string, THREE.IUniform>) => dress(new THREE.
 
     // Forest floor, darker toward the inside, with a soft skirt.
     c=mix(c,c*vec3(.62,.72,.6),smoothstep(-14.,1.,m.r)*.7);
-    c=mix(c,mix(${L('#25401f')},${L('#4a5a2c')},n3.r)*(1.+fine),smoothstep(-3.,8.,m.r)*.93);
+    c=mix(c,mix(${L('#2f4c26')},${L('#586a35')},n3.r)*(1.+fine),smoothstep(-3.,8.,m.r)*.93);
 
     // Fields: rows, wheel tracks, a turning strip and a wild grass border.
     vec4 s1=texture2D(sown,w/${SIZE}), s2=texture2D(gaps,w/${SIZE}); float ang=(s1.a-.1)*3.14159, crop=smoothstep(-1.2,1.2,m.a);
@@ -267,7 +267,7 @@ const groundMaterial = (tex: Record<string, THREE.IUniform>) => dress(new THREE.
     vec3 sand=mix(${L('#d9c08c')},${L('#c2a570')},n3.r)*(1.+fine*.4); sand*=1.-.22*smoothstep(.28,.08,n4.a)*(1.-far);
     c=mix(c,mix(c,sand,.55),smoothstep(-beach-6.,-beach+1.,river+fine*5.)); c=mix(c,sand,smoothstep(-beach-1.,-beach+3.,river+fine*4.)); c=mix(c,${L('#8f7a50')},smoothstep(-2.6,-.2,river)*.75); c=mix(c,${L('#46604a')},smoothstep(1.,12.,river));
 
-    c*=1.-.62*spot.r*(1.-smoothstep(-2.,2.,river));
+    c*=1.-.55*spot.r*(1.-smoothstep(-2.,2.,river));
     diffuseColor.rgb=c;`,
   normal: `
     vec2 bump=(texture2D(relief,w/150.).rg-.5)*.55*(1.-crop)+(texture2D(relief,w/34.+.3).rg-.5)*(.95-.45*far)*(1.-.6*smoothstep(-1.,2.,rd));
