@@ -35,7 +35,7 @@ Partija traje 3 minuta, a pobeđuje ko ima najviše poena.
 | Q ili srednji klik | okret, meci te promaše (sa čekanjem) |
 | Space | boost (sa čekanjem) |
 | E ili levi klik | pucanje (sa čekanjem) |
-| V | izgled: čist 2D / pixel / low poly |
+| V | izgled: čist 2D / pixel / low poly / 3D HD |
 | C | kamera: prati avion / fiksna (ne važi za čist 2D) |
 | T | panel za podešavanje fizike |
 | P, M | pauza, zvuk |
@@ -66,6 +66,10 @@ U redovima 1 do 7 kolona kaže koji su uglovi pločice pokriveni: 1 gore levo, 2
 - `src/render/view.ts`: zajedničko za sve prikaze (kamera, efekti)
 - `src/render/scene.ts`: pixel i čist 2D prikaz
 - `src/render/poly.ts`: low poly prikaz i svi 3D modeli
+- `src/render/hd/`: 3D HD prikaz
+  - `hd.ts` prikaz i kamera, `kit.ts` svetlo, `land.ts` teren i voda, `green.ts` šume, `village.ts` zgrade
+  - `models.ts` avioni i cepelin, `clouds.ts` oblaci, `effects.ts` eksplozije i dim, `hud.ts` HUD
+  - `pace.ts` sam bira kvalitet prema brzini računara
 - `src/render/sprites.ts`, `map.ts`: privremeni sprajtovi i slaganje mape od pločica
 
 U pixel prikazima je jedan piksel sprajta uvek jedan piksel igre, zato crtaj 1:1 (avion oko 27×25).
