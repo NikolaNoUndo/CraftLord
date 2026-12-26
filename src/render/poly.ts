@@ -79,7 +79,7 @@ interface Craft { root: THREE.Group; tilt: THREE.Group; prop: THREE.Object3D; ma
 
 export class PolyView extends View {
   protected rows = 380;
-  protected alt = 150; // high above the hills and treetops
+  protected alt = 270; // high above the hills and treetops
   camera = new THREE.PerspectiveCamera(52, 1, 8, 2600);
   private sun = new THREE.DirectionalLight('#ffeccc', 1.75);
   private crafts: Craft[] = [];
@@ -96,11 +96,11 @@ export class PolyView extends View {
     super(gl);
     gl.shadowMap.type = THREE.BasicShadowMap; // hard edges fit the style
     this.scene.background = new THREE.Color(SKY);
-    this.scene.fog = new THREE.Fog(SKY, 520, 1350);
+    this.scene.fog = new THREE.Fog(SKY, 700, 1700);
     this.scene.add(new THREE.HemisphereLight('#ffe9dc', '#7d6cb0', 1.6), this.sun, this.sun.target);
     this.sun.castShadow = true;
     this.sun.shadow.mapSize.set(2048, 2048);
-    Object.assign(this.sun.shadow.camera, { left: -520, right: 520, top: 520, bottom: -520, near: 10, far: 1100 });
+    Object.assign(this.sun.shadow.camera, { left: -680, right: 680, top: 680, bottom: -680, near: 10, far: 1700 });
     this.sun.shadow.bias = -0.002;
 
     this.addGround(map);
@@ -223,7 +223,7 @@ export class PolyView extends View {
       const a = k * 2.4, d = WORLD * (0.75 + (k % 5) * 0.14);
       // Some drift below the planes, the rest stand around the island.
       if (far) m.position.set(WORLD / 2 + Math.cos(a) * d, -60 + ((k * 37) % 130), WORLD / 2 + Math.sin(a) * d);
-      else m.position.set(((k * 0.618) % 1) * WORLD, 62 + (k % 3) * 12, ((k + 0.5) / 14) * WORLD);
+      else m.position.set(((k * 0.618) % 1) * WORLD, 120 + (k % 3) * 28, ((k + 0.5) / 14) * WORLD);
       m.scale.setScalar(far ? 2.2 + (k % 3) : 0.62);
       m.rotation.y = a;
       this.clouds.add(m);
@@ -231,7 +231,7 @@ export class PolyView extends View {
     this.scene.add(this.clouds);
     // A closed bank of clouds round the edge of the island.
     const spots: THREE.Matrix4[] = [], rnd = noise(61), per = 58;
-    for (let row = 0; row < 5; row++) for (let i = 0; i < per; i++) for (let side = 0; side < 4; side++) {
+    for (let row = 0; row < 9; row++) for (let i = 0; i < per; i++) for (let side = 0; side < 4; side++) {
       const t = (i + rnd(i * 1.9, side + row * 7)) / per, o = -14 + row * 62 + rnd(i * 2.3, side * 3 + row) * 34, u = -120 + t * (WORLD + 240);
       const p = side === 0 ? [u, -o] : side === 1 ? [u, WORLD + o] : side === 2 ? [-o, u] : [WORLD + o, u], s = 1.25 + rnd(i * 0.9, side + 20) * 0.9 + row * 0.25;
       spots.push(new THREE.Matrix4().compose(new THREE.Vector3(p[0], 4 + row * 15 + rnd(i * 3.1, side) * 12, p[1]), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), i * 1.7 + side), new THREE.Vector3(s, s, s)));
@@ -330,7 +330,7 @@ export class PolyView extends View {
     this.camera.updateMatrixWorld();
     const snap = (v: number) => Math.round(v / 8) * 8; // keeps shadow edges still
     this.sun.target.position.set(snap(f.x + Math.sin(this.yaw) * 90), 0, snap(f.z - Math.cos(this.yaw) * 90));
-    this.sun.position.copy(this.sun.target.position).add(new THREE.Vector3(-150, 420, -170));
+    this.sun.position.copy(this.sun.target.position).add(new THREE.Vector3(-200, 760, -230));
 
     this.blades.rotation.z = -time * 1.1;
     this.clouds.position.x = Math.sin(time * 0.02) * 40;
