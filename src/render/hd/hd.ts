@@ -10,18 +10,22 @@ import { WORLD } from '../../sim/config';
 import { PICKUPS, type PickupKind, type Plane, type Sim } from '../../sim/sim';
 import type { GameMap } from '../map';
 import { noise } from '../px';
-import { FIRE, JET, MAXP, SPARK, TRAIL, View } from '../view';
-import { grow } from './green';
+import { View } from '../view';
 import { FLOOR, cloudMaterials, cloudSea, wispQuads } from './clouds';
+import { Effects, Vapour, chimneySmoke } from './effects';
+import { grow } from './green';
 import { GLSL, L, SUN, dress, lin, model, part, uniforms } from './kit';
-import { type Craft, airship, balloon, buildings, cloud, craft, crateBox, crateMaterial, sails, wave } from './models';
 import { type Land, makeLand } from './land';
+import { COATS, type Craft, airship, balloon, buildings, cloud, craft, crateBox, crateMaterial, sails, wave } from './models';
+import { wallMaterial } from './village';
 
 const CHUNK = 320; // props are grouped, so what is off screen costs nothing
-const WATER = -2.4;
 const SHADOW = 1180; // width of the area with sun shadows
 
 const SUN_AXES = [new THREE.Vector3(0, 1, 0).cross(SUN).normalize(), new THREE.Vector3(0, 1, 0).cross(SUN).cross(SUN).normalize()];
+
+/** Colours of the airship's cloth and frame, for its wreck. */
+const HULL = [[0.58, 0.05, 0.03], [0.9, 0.8, 0.62], [0.74, 0.43, 0.08]] as const;
 
 export class HdView extends View {
   protected rows = 1300; // full resolution; very dense screens use half
@@ -32,8 +36,13 @@ export class HdView extends View {
   private bloom: UnrealBloomPass;
   private grade: ShaderPass;
   private crafts: (Craft & { trail: THREE.Mesh })[] = [];
-  private shots: THREE.InstancedMesh;
-  private smoke!: { mesh: THREE.Mesh; at: THREE.InstancedBufferAttribute; col: THREE.InstancedBufferAttribute; add: THREE.InstancedBufferAttribute };
+  private fx!: Effects;
+  private sim?: Sim;
+  // Camera: 1 = behind the plane, 0 = fixed; springs for the lens and the lean.
+  private behind = -1;
+  private lens = { x: 0, v: 0 };
+  private lean = 0;
+  private away = 0;
   private blades: THREE.Mesh;
   private clouds = new THREE.Group();
   private crates = new Map<number, THREE.Group>();
@@ -68,10 +77,6 @@ export class HdView extends View {
     this.scene.add(this.blades, this.zep.root);
     for (const k of PICKUPS) this.crateMats[k] = crateMaterial(k);
 
-    this.shots = new THREE.InstancedMesh(new THREE.CapsuleGeometry(0.75, 13, 4, 10).rotateX(Math.PI / 2), new THREE.MeshBasicMaterial(), 300);
-    this.shots.frustumCulled = false;
-    this.shots.setColorAt(0, new THREE.Color());
-    this.scene.add(this.shots);
     this.makeSmoke();
 
     const target = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: 4 });
@@ -166,8 +171,7 @@ export class HdView extends View {
   private addProps(map: GameMap) {
     const built = buildings(), rnd = noise(31), m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), tint = new THREE.Color();
     this.scene.add(...grow(map, this.land));
-    const wall = dress(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82, envMapIntensity: 0.5 }), { key: 'house', color: `diffuseColor.rgb*=.92+.16*vn(wp.xz*1.3+wp.y*2.);` });
-    const lamp = new THREE.MeshBasicMaterial({ vertexColors: true, color: new THREE.Color(2.1, 2.1, 2.1) });
+    const wall = wallMaterial(), lamp = new THREE.MeshBasicMaterial({ vertexColors: true, color: new THREE.Color(2.1, 2.1, 2.1) }), stacks: THREE.Vector3[] = [];
     const lists = new Map<string, { kind: string; at: THREE.Matrix4[]; tone: number[] }>();
     map.props.forEach((p, i) => {
       const r = rnd(i * 1.37, i * 0.73), wood = /tree|pine|rust/.test(p.kind), luck = Math.sin(i * 127.1 + 3.7) * 43758.5453, u = luck - Math.floor(luck);
@@ -181,6 +185,8 @@ export class HdView extends View {
       if (!l) lists.set(key, (l = { kind, at: [], tone: [] }));
       l.at.push(m.clone()); l.tone.push(fixed ? 1 : 0.86 + u * 0.36);
     });
+    for (const l of lists.values()) for (const s of built[l.kind]?.smoke ?? []) l.at.forEach((x, i) => { if (l.at.length < 2 || i % 3) stacks.push(new THREE.Vector3(...s).applyMatrix4(x)); });
+    this.scene.add(chimneySmoke(stacks));
     for (const l of lists.values()) {
       const b = built[l.kind], layers: [THREE.BufferGeometry, THREE.Material, boolean][] = [[b.solid, wall, true], [b.glow, lamp, false]];
       for (const [geo, mat, solid] of layers) {
@@ -215,69 +221,69 @@ export class HdView extends View {
   }
 
   // ---- smoke, fire and trails -------------------------------------------------
-  private makeSmoke() {
-    const geo = new THREE.InstancedBufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0], 3)); geo.setIndex([0, 1, 2, 0, 2, 3]);
-    const mk = (n: string, k: number) => { const a = new THREE.InstancedBufferAttribute(new Float32Array(MAXP * k), k); a.setUsage(THREE.DynamicDrawUsage); geo.setAttribute(n, a); return a; };
-    const at = mk('at', 4), col = mk('tint', 4), add = mk('extra', 2);
-    geo.instanceCount = 0;
-    const mesh = new THREE.Mesh(geo, new THREE.ShaderMaterial({
-      transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
-      vertexShader: `attribute vec4 at,tint; attribute vec2 extra; varying vec2 uvv; varying vec4 t; varying vec2 x; void main(){ uvv=position.xy; t=tint; x=extra;
-        vec4 v=viewMatrix*vec4(at.xyz,1.); float s=sin(extra.y),c=cos(extra.y); v.xy+=mat2(c,s,-s,c)*position.xy*at.w; gl_Position=projectionMatrix*v; }`,
-      fragmentShader: `${GLSL} varying vec2 uvv; varying vec4 t; varying vec2 x; void main(){ float r=length(uvv); if(r>1.)discard;
-        float puff=smoothstep(1.,.15,r+(fbm(uvv*1.9+x.y*3.)-.5)*.75), core=exp(-r*r*5.);
-        float a=t.a*mix(puff,core*1.3,x.x); vec3 c=t.rgb*mix(.75+.45*(uvv.y*.5+.5),1.,x.x); gl_FragColor=vec4(c*a,a*(1.-x.x*.85)); }`,
-      uniforms,
-    }));
-    mesh.frustumCulled = false; mesh.renderOrder = 5;
-    this.scene.add(mesh);
-    this.smoke = { mesh, at, col, add };
+  private makeSmoke() { this.fx = new Effects(); this.scene.add(this.fx.group); }
+  private drawSmoke(sim: Sim, me: Plane, alpha: number, dt: number) {
+    const fx = this.fx;
+    this.sim = sim;
+    fx.begin(dt);
+    for (const p of sim.planes) {
+      const v = this.poses[p.id], glow = fx.light(v.x, v.y);
+      fx.trail(p, v, this.alt, dt);
+      if (glow > 0) { const e = this.crafts[p.id].paint.emissive; e.r += glow * 0.5; e.g += glow * 0.24; e.b += glow * 0.08; }
+    }
+    fx.shots(sim.bullets, me.id, alpha, this.alt, dt);
+    fx.end();
   }
-  private drawSmoke(sim: Sim, dt: number) {
-    this.moveParticles(sim, dt);
-    const { mesh, at, col, add } = this.smoke, c = new THREE.Color();
-    this.parts.forEach((p, i) => {
-      const t = 1 - p.life / p.max, k = Math.min(p.colors.length - 1, t * p.colors.length), a = p.colors[Math.floor(k)], b = p.colors[Math.min(p.colors.length - 1, Math.floor(k) + 1)];
-      c.lerpColors(a, b, k % 1).convertSRGBToLinear();
-      const hot = p.colors === FIRE ? Math.max(0, 1 - t * 1.7) : p.colors === SPARK ? 1 : p.colors === JET ? 0.8 * (1 - t) : p.colors.length === 2 ? 0 : p.colors[0].r > 0.9 ? 1 : 0;
-      c.multiplyScalar(1 + hot * 3.4);
-      at.setXYZW(i, p.x, p.z, p.y, p.size * (hot > 0.9 && p.colors !== FIRE ? 0.75 : 0.75 + t * 2.1));
-      col.setXYZW(i, c.r, c.g, c.b, (1 - t) ** 1.2 * (hot > 0.5 ? 1 : 0.55));
-      add.setXY(i, Math.min(1, hot), p.seed + t * 1.5);
-    });
-    (mesh.geometry as THREE.InstancedBufferGeometry).instanceCount = this.parts.length;
-    at.needsUpdate = col.needsUpdate = add.needsUpdate = true;
-  }
-
-  /** Two soft ribbons of vapour from the wingtips. */
+  /** Thin vapour from the wingtips. */
   private ribbon() {
-    const g = new THREE.BufferGeometry(), idx: number[] = [];
-    g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(TRAIL * 4 * 3), 3));
-    g.setAttribute('v', new THREE.BufferAttribute(new Float32Array(TRAIL * 4 * 2), 2));
-    for (let k = 0; k < 2; k++) for (let i = 0; i < TRAIL - 1; i++) { const a = (k * TRAIL + i) * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
-    g.setIndex(idx);
-    const m = new THREE.Mesh(g, new THREE.ShaderMaterial({
-      transparent: true, depthWrite: false, side: THREE.DoubleSide,
-      vertexShader: `attribute vec2 v; varying vec2 q; void main(){ q=v; gl_Position=projectionMatrix*viewMatrix*vec4(position,1.); }`,
-      fragmentShader: `varying vec2 q; void main(){ float e=1.-q.y*q.y; gl_FragColor=vec4(vec3(1.25),q.x*e*e*.8); }`,
-    }));
-    m.frustumCulled = false; m.renderOrder = 4;
-    this.scene.add(m);
-    return m;
+    const v = new Vapour();
+    this.scene.add(v.mesh);
+    v.mesh.userData.vapour = v;
+    return v.mesh;
   }
-  private drawRibbon(m: THREE.Mesh, v: ReturnType<View['pose']>) {
-    const pos = m.geometry.attributes.position as THREE.BufferAttribute, q = m.geometry.attributes.v as THREE.BufferAttribute;
-    v.trail.forEach((t, k) => {
-      for (let i = 0; i < TRAIL; i++) {
-        const c = t[Math.min(i, t.length - 1)], a = t[Math.max(0, Math.min(i, t.length - 1) - 1)], b = t[Math.min(i + 1, t.length - 1)];
-        let dx = b.x - a.x, dy = b.y - a.y; const l = Math.hypot(dx, dy) || 1, w = 0.35 + (i / TRAIL) * 1.7; dx /= l; dy /= l;
-        const n = (k * TRAIL + i) * 2, al = l > 160 ? 0 : c.a * (1 - i / (TRAIL - 1)) * Math.min(1, i / 2);
-        pos.setXYZ(n, c.x - dy * w, c.z, c.y + dx * w); pos.setXYZ(n + 1, c.x + dy * w, c.z, c.y - dx * w);
-        q.setXY(n, al, -1); q.setXY(n + 1, al, 1);
-      }
-    });
-    pos.needsUpdate = q.needsUpdate = true;
+  private drawRibbon(m: THREE.Mesh, v: ReturnType<View['pose']>) { (m.userData.vapour as Vapour).draw(v, this.alt, uniforms.uTime.value); }
+
+  // The HD view makes its own particles, so those of the shared base stay off.
+  emit() { /* see effects.ts */ }
+  /** Who is at this spot, with its speed and the colours of its paint. */
+  private near(x: number, y: number, reach: number) {
+    let best: Plane | undefined, d = reach;
+    for (const p of this.sim?.planes ?? []) { const q = Math.hypot(p.x - x, p.y - y); if (q < d) { d = q; best = p; } }
+    const c = COATS[(best?.id ?? 0) % COATS.length];
+    return { p: best, v: [best?.vx ?? 0, best?.vy ?? 0] as const, coat: best ? [c.main, c.light, c.dark].map((h) => { const l = lin(h); return [l.r, l.g, l.b] as const; }) : HULL };
+  }
+  burst(x: number, y: number, power: number) {
+    const z = this.alt + 2, who = this.near(x, y, power > 0.8 ? 6 : 26);
+    if (power > 0.8 && !(who.p && !who.p.alive)) this.fx.explode(x, y, z, 1, HULL, [0, 0], Math.random() * 0.4, 1.6); // a piece of the airship
+    else if (power > 0.5) this.fx.explode(x, y, z, power, who.coat, [who.v[0] * 0.4, who.v[1] * 0.4]);
+    else this.fx.strike(x, y, z, who.coat, who.v, power > 0.1 ? 2 : 1);
+  }
+  sparkle(x: number, y: number) { this.fx.sparkle(x, y, this.alt + 2, this.near(x, y, 40).v); }
+  muzzle(x: number, y: number) { const w = this.near(x, y, 40); this.fx.muzzle(x, y, this.alt + 1, w.v, w.p?.weapon === 'rocket'); }
+
+  // ---- camera -------------------------------------------------------------------
+  /** Smooth trembling that dies away by itself, instead of random jumps. */
+  protected jolt(dt: number) {
+    this.shake = Math.max(0, this.shake - dt * (5 + this.shake * 3.4));
+    const t = uniforms.uTime.value, k = (this.shake / 8) ** 1.4 * 5.5;
+    return [k * (Math.sin(t * 37) * 0.55 + Math.sin(t * 61.7 + 1.3) * 0.3 + Math.sin(t * 23.3 + 4) * 0.35), k * (Math.sin(t * 41.9 + 2.1) * 0.55 + Math.sin(t * 67.3) * 0.3 + Math.sin(t * 19.7 + 0.7) * 0.35)];
+  }
+  private aim(me: Plane, dt: number) {
+    const ease = (r: number) => 1 - Math.exp(-r * dt), f = this.focus, [sx, sy] = this.jolt(dt), on = this.chase ? 1 : 0, l = this.lens, h = Math.min(dt, 0.04);
+    this.behind = this.behind < 0 ? on : this.behind + (on - this.behind) * ease(5);
+    // The lens opens with a kick when boost starts and closes softly.
+    const boost = me.alive && me.boostLeft > 0;
+    l.v += ((this.wide - l.x) * (boost ? 95 : 30) - l.v * (boost ? 11 : 9.5)) * h; l.x += l.v * h;
+    this.lean += ((this.poses[me.id]?.bank ?? 0) * this.behind - this.lean) * ease(5.5);
+    this.away += ((me.alive ? 0 : 1) - this.away) * ease(me.alive ? 3.5 : 1.8); // step back to see your own wreck
+    const b = this.behind, pitch = 1 - 0.46 * b, dist = 250 - 64 * b + l.x * 10 + this.away * 46, flat = Math.cos(pitch) * dist, side = this.lean * -7;
+    const s = Math.sin(this.yaw), c = Math.cos(this.yaw), px = sx * c, pz = sx * s;
+    this.camera.position.set(f.x - s * flat + c * side + px, this.alt + Math.sin(pitch) * dist + sy, f.z + c * flat + s * side + pz);
+    this.camera.fov = 50 + l.x * (6 + 8 * b);
+    this.camera.updateProjectionMatrix();
+    this.camera.lookAt(f.x + px * 0.6, this.alt - 3 + sy * 0.6, f.z + pz * 0.6);
+    this.camera.rotateZ(-this.lean * 0.13 + sx * 0.0035);
+    this.camera.updateMatrixWorld();
   }
   zepHit() { this.zepFlash = 1; }
 
@@ -289,13 +295,8 @@ export class HdView extends View {
     const ease = (r: number) => 1 - Math.exp(-r * dt);
     while (this.crafts.length < sim.planes.length) { const c = craft(this.crafts.length); this.scene.add(c.root); this.crafts.push({ ...c, trail: this.ribbon() }); }
     this.follow(me, alpha, ease, 56, this.chase);
-    const [sx, sy] = this.jolt(dt), f = this.focus, pitch = this.chase ? 0.54 : 1, dist = (this.chase ? 186 : 250) - this.wide * 16;
-    this.camera.position.set(f.x - Math.sin(this.yaw) * Math.cos(pitch) * dist + sx * 0.7, this.alt + Math.sin(pitch) * dist + sy * 0.7, f.z + Math.cos(this.yaw) * Math.cos(pitch) * dist);
-    this.camera.fov = 50 + this.wide * 15;
-    this.camera.updateProjectionMatrix();
-    this.camera.lookAt(f.x + sx * 0.7, this.alt - 3, f.z);
-    if (this.chase && this.poses[me.id]) this.camera.rotateZ(-this.poses[me.id].bank * 0.12);
-    this.camera.updateMatrixWorld();
+    this.aim(me, dt);
+    const f = this.focus;
     this.grade.uniforms.rush.value = this.wide;
     // Moves in whole shadow pixels, so shadow edges do not crawl.
     const aim = this.sun.target.position.set(f.x + Math.sin(this.yaw) * 210, 60, f.z - Math.cos(this.yaw) * 210), px = SHADOW / this.sun.shadow.mapSize.x;
@@ -340,19 +341,7 @@ export class HdView extends View {
       g.visible = c.life > 3 || Math.floor(time * 8) % 2 === 0;
     }
 
-    const mt = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), tint = new THREE.Color();
-    this.shots.count = Math.min(300, sim.bullets.length);
-    for (let i = 0; i < this.shots.count; i++) {
-      const b = sim.bullets[i], s = (b.rocket ? 1.8 : b.owner < 0 ? 1.7 : 1) * (0.45 + 0.55 * Math.min(1, b.life / b.full / 0.35));
-      q.setFromAxisAngle(up, Math.atan2(-b.vx, -b.vy));
-      mt.compose(new THREE.Vector3(b.px + (b.x - b.px) * alpha, this.alt + 1, b.py + (b.y - b.py) * alpha), q, new THREE.Vector3(s, s, b.owner < 0 ? s * 0.4 : s * 1.1));
-      this.shots.setMatrixAt(i, mt);
-      if (b.owner === me.id) tint.setRGB(7, 4.4, 1.1); else tint.setRGB(7, 1, 0.45);
-      this.shots.setColorAt(i, tint);
-    }
-    this.shots.instanceMatrix.needsUpdate = true;
-    this.shots.instanceColor!.needsUpdate = true;
-    this.drawSmoke(sim, dt);
+    this.drawSmoke(sim, me, alpha, dt);
 
     this.gl.shadowMap.enabled = true;
     this.gl.shadowMap.type = THREE.PCFShadowMap;

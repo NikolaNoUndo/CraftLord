@@ -7,7 +7,7 @@ import { ZEP } from '../../sim/config';
 import type { PickupKind } from '../../sim/sim';
 import { noise } from '../px';
 import { PICK_COLOR } from '../sprites';
-import { type Paint, type V3, dress, lathe, lin, model, part, picture, slab, wingShape } from './kit';
+import { type Paint, dress, lathe, lin, model, part, picture, slab, wingShape } from './kit';
 
 const rbox = (w: number, h: number, d: number, r = 0.4) => new RoundedBoxGeometry(w, h, d, 2, Math.min(r, w / 2.1, h / 2.1, d / 2.1));
 const cyl = (a: number, b: number, h: number, seg = 20) => new THREE.CylinderGeometry(a, b, h, seg);
@@ -93,57 +93,8 @@ export function nature(): Record<string, [THREE.BufferGeometry, THREE.BufferGeom
 }
 
 // ---- buildings -------------------------------------------------------------
-/** Rows of overlapping tiles on both sides. */
-function tiles(w: number, rise: number, d: number, y: number, color: string, at: V3 = [0, 0, 0]) {
-  const out: THREE.BufferGeometry[] = [], a = Math.atan2(rise, d / 2), len = Math.hypot(rise, d / 2), n = 6, c = lin(color), tone = [0.86, 1.08, 0.95, 1.14, 0.9, 1.04];
-  for (const s of [-1, 1]) for (let i = 0; i < n; i++) {
-    const t = (i + 0.5) / n;
-    out.push(part(rbox(w - i * 0.05, 0.7, len / n + 0.7, 0.25), () => c.clone().multiplyScalar(tone[i]), [at[0], y + rise * t + at[1] + 0.25, s * (d / 2) * (1 - t) + at[2]], [s * a + s * 0.09, 0, 0]));
-  }
-  out.push(part(rbox(w + 0.4, 1, 1.4, 0.45), () => c.clone().multiplyScalar(0.72), [at[0], y + rise + at[1] + 0.4, at[2]]));
-  return out;
-}
-const gable = (w: number, rise: number, d: number, y: number, color: string, at: V3 = [0, 0, 0]) => {
-  const s = new THREE.Shape(); s.moveTo(-d / 2, 0); s.lineTo(d / 2, 0); s.lineTo(0, rise);
-  return part(new THREE.ExtrudeGeometry(s, { depth: w, bevelEnabled: false }).translate(0, 0, -w / 2).rotateY(Math.PI / 2), color, [at[0], y + at[1], at[2]]);
-};
-/** Solid parts and glowing windows are separate, so windows can shine. */
-export interface Built { solid: THREE.BufferGeometry; glow: THREE.BufferGeometry }
-export function buildings(): Record<string, Built> {
-  const GLOW = '#ffd58a';
-  const pane = (x: number, y: number, z: number, side = false, w = 2, h = 2.6) => ({ f: part(rbox(side ? 0.7 : w + 0.9, h + 0.9, side ? w + 0.9 : 0.7, 0.2), '#6d4a36', [x, y, z]), g: part(rbox(side ? 0.9 : w, h, side ? w : 0.9, 0.15), GLOW, [x, y, z]) });
-  const make = (parts: THREE.BufferGeometry[], panes: ReturnType<typeof pane>[]): Built => ({ solid: model(...parts, ...panes.map((p) => p.f)), glow: model(...panes.map((p) => p.g)) });
-  const house = (wall: string, top: string, h: number) => make([
-    part(rbox(17, h, 12, 0.5), wall, [0, h / 2, 0]), part(rbox(17.8, 1.8, 12.8, 0.4), '#8d8578', [0, 0.7, 0]), gable(16.8, 7, 12, h - 0.2, wall), ...tiles(19.4, 7.6, 14.6, h - 0.8, top),
-    part(rbox(2.6, 6.4, 2.6, 0.3), '#9a6a55', [5, h + 6.2, -2.6]), part(rbox(3.2, 0.9, 3.2, 0.3), '#6f4b3e', [5, h + 9.3, -2.6]),
-    part(rbox(3.4, 5.6, 0.8, 0.3), '#59392b', [-3.4, 2.8, 6]), part(rbox(4.6, 0.7, 2.2, 0.3), '#8d8578', [-3.4, 0.5, 6.8]),
-    ...[-8.2, 8.2].flatMap((x) => [-5.8, 5.8].map((z) => part(rbox(0.9, h, 0.9, 0.2), '#6d4a36', [x, h / 2, z]))),
-  ], [pane(3.4, h * 0.58, 6.05), pane(-3.4, h * 0.58, -6.05), pane(3.4, h * 0.58, -6.05), pane(8.55, h * 0.58, 0, true), pane(-8.55, h * 0.58, 0, true)]);
-
-  const STONE = '#cbbfae', DARK = '#a79a8b', ROOF = '#b2463b';
-  const teeth = (x: number, z: number, y: number, r: number, n: number) => Array.from({ length: n }, (_, i) => { const a = (i / n) * 6.283; return part(rbox(1.7, 2, 1.3, 0.25), STONE, [x + Math.cos(a) * r, y, z + Math.sin(a) * r], [0, -a + 1.57, 0]); });
-  const tower = (x: number, z: number, h: number, r = 6) => [part(cyl(r, r * 1.12, h, 26), (p) => lin(Math.sin(p.y * 2.1) > 0.72 ? DARK : STONE), [x, h / 2, z]), part(cyl(r * 1.2, r * 1.02, 2.6, 26), DARK, [x, h + 0.6, z]), ...teeth(x, z, h + 2.7, r * 1.08, 9),
-    part(new THREE.ConeGeometry(r * 1.02, 11, 26), (p) => lin(p.y > 3.5 ? '#c85a49' : ROOF), [x, h + 7, z]), part(cyl(0.14, 0.14, 5, 6), '#5a4a42', [x, h + 14.6, z]), part(rbox(3.6, 1.8, 0.24, 0.1), '#f2b23e', [x + 1.9, h + 16, z])];
-  const wall = (x: number, z: number, w: number, d: number, h: number) => [part(rbox(w, h, d, 0.4), STONE, [x, h / 2, z]), part(rbox(w + 0.6, 1.2, d + 0.8, 0.3), DARK, [x, h - 0.4, z]),
-    ...Array.from({ length: Math.floor(Math.max(w, d) / 3.4) }, (_, i) => part(rbox(1.7, 1.8, 1.7, 0.25), STONE, w > d ? [x - w / 2 + 1.7 + i * 3.4, h + 1, z + d * 0.3] : [x + w * 0.3, h + 1, z - d / 2 + 1.7 + i * 3.4]))];
-  const castle = make([...tower(-25, 13, 25), ...tower(25, 13, 25), ...tower(-21, -21, 31, 6.6), ...tower(21, -21, 31, 6.6), ...wall(0, 13, 46, 4, 14), ...wall(0, -21, 40, 4, 16), ...wall(-23.5, -4, 4, 32, 14), ...wall(23.5, -4, 4, 32, 14),
-    part(rbox(22, 26, 16, 0.6), '#d8ccba', [0, 13, -6]), gable(21.8, 9, 16, 25.8, '#d8ccba', [0, 0, -6]), ...tiles(24.6, 9.8, 18.6, 25.4, ROOF, [0, 0, -6]), part(rbox(12, 18, 5.4, 0.6), STONE, [0, 9, 13.4]), part(cyl(3.6, 3.6, 6, 24), '#4a3328', [0, 5.4, 13.6], [1.57, 0, 0]), part(rbox(7.2, 6, 6, 0.3), '#4a3328', [0, 2.6, 13.6])],
-    [pane(-6, 20, 2.1, false, 2.4, 4), pane(0, 20, 2.1, false, 2.4, 4), pane(6, 20, 2.1, false, 2.4, 4), pane(-25, 16, 19.4), pane(25, 16, 19.4), pane(-21, 22, -14, false), pane(21, 22, -14, false)]);
-  const church = make([part(rbox(10, 25, 10, 0.5), '#ece4d4', [-9, 12.5, 0]), part(rbox(11.2, 1.4, 11.2, 0.3), '#c9bda9', [-9, 25, 0]), part(new THREE.ConeGeometry(7.4, 18, 4), '#4d8293', [-9, 34.4, 0], [0, 0.785, 0]), part(cyl(0.25, 0.25, 5, 6), '#e6c36a', [-9, 45, 0]), part(rbox(2.6, 0.5, 0.5, 0.1), '#e6c36a', [-9, 45.6, 0]),
-    part(rbox(21, 12, 12, 0.5), '#e6dcc9', [6, 6, 0]), gable(20.8, 7.6, 12, 11.8, '#e6dcc9', [6, 0, 0]), ...tiles(23, 8.2, 14.6, 11.4, '#4d8293', [6, 0, 0]), part(rbox(4, 7, 0.8, 0.4), '#59392b', [-9, 3.5, 5])],
-    [pane(1, 6, 6.05, false, 1.8, 5), pane(6, 6, 6.05, false, 1.8, 5), pane(11, 6, 6.05, false, 1.8, 5), pane(-9, 19, 5.05, false, 2, 4), pane(1, 6, -6.05, false, 1.8, 5), pane(6, 6, -6.05, false, 1.8, 5), pane(11, 6, -6.05, false, 1.8, 5)]);
-  const windmill = make([part(cyl(5, 8.6, 28, 28), (p) => lin(p.y < -11 ? '#a79a8b' : '#f1e9d9'), [0, 14, 0]), part(cyl(6, 6, 1.4, 28), '#8a5a44', [0, 28, 0]), part(orb(5.7, 24), '#b2463b', [0, 28.6, 0], [0, 0, 0], [1, 0.95, 1]), part(rbox(4.2, 7, 1.2, 0.5), '#59392b', [0, 3.6, 8]), part(cyl(1, 1, 6, 14), '#59392b', [0, 29, 6], [1.57, 0, 0])], [pane(0, 14, 6.75, false), pane(0, 21, 5.9, false, 1.6, 2)]);
-  const ruin = (k: number) => make([part(cyl(3, 3.4, 15, 18), STONE, [-10, 7, 0]), part(cyl(2.4, 3, 8, 18), DARK, [-3.5, 4, k]), part(rbox(12, 6, 3, 0.7), STONE, [7, 3, -2]), part(cyl(2.8, 3.2, 18, 18), DARK, [13, 9, 4]), part(rbox(5, 2.4, 3, 0.7), STONE, [2, 1, 8], [0, 0.6, 0.2])], [pane(-10, 9, 3, false, 0.6, 1)]);
-  return { house0: house('#f2e6d0', '#c2553c', 9), house1: house('#ecd9bd', '#d17a43', 8.4), house2: house('#e8e2d8', '#5b6a86', 9.6), house3: house('#f2e6d0', '#6b7c98', 8.4), house4: house('#ecd9bd', '#8f4d63', 9), house5: house('#e8e2d8', '#a85a74', 9.6), castle, church, windmill, ruin0: ruin(5), ruin1: ruin(-6) };
-}
-export function sails() {
-  const out: THREE.BufferGeometry[] = [part(orb(1.8, 16), '#59392b')];
-  for (let k = 0; k < 4; k++) {
-    const g = [part(rbox(1.1, 23, 0.9, 0.3), '#6d4a36', [0, 12, 0]), part(rbox(5.4, 17, 0.35, 0.15), '#f8f0de', [3, 14, 0]), ...[0, 1, 2, 3, 4].map((i) => part(rbox(6.2, 0.45, 0.6, 0.15), '#8a5a44', [2.8, 6 + i * 4, 0]))];
-    for (const q of g) out.push(q.rotateZ((k * Math.PI) / 2));
-  }
-  return model(...out);
-}
+// Houses, castle, church, windmill and ruins live in their own file.
+export { type Built, buildings, sails } from './village';
 
 // ---- clouds ----------------------------------------------------------------
 export { cloud } from './clouds';
