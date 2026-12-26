@@ -6,12 +6,12 @@ import { Hud, WEAPONS, ranking } from '../hud';
 import { type GameMap, LAND } from '../map';
 import { PICK_COLOR } from '../sprites';
 import type { View } from '../view';
+import type { HdView } from './hd';
 import { COATS } from './models';
-import { drawPilot } from './pilot';
 
 const INK = '#161c20', CREAM = '#fbf4e2', CORAL = '#d9483b', GOLD = '#f2b134', DIM = '#8e8d84', NONE = '#2b343a';
 const FINE = '#35d3e8', BAD = '#ff4338';
-const PANEL = 90, TILT = 0.34; // your panel: height, and how much it leans
+const PANEL = 90, TILT = 0.34, SCALE = 0.72; // your panel: height, and how much it leans
 const SHELL = '#0a0a0b', SLOT = '#3c3d40', GREY = '#77787c', READY = '#f4f4f1';
 const LEAN = 0.42; // how much the slanted ends lean, as a share of the height
 
@@ -58,7 +58,6 @@ export class HudHd extends Hud {
   private rows: (Row | undefined)[] = [];
   private feedY = new WeakMap<object, number>();
   private now = start();
-  private faces = new Map<string, HTMLCanvasElement>();
   private paints = new Map<string, CanvasGradient>();
   private land?: HTMLCanvasElement;
 
@@ -269,6 +268,7 @@ export class HudHd extends Hud {
       c.globalAlpha = 1;
     }
 
+    this.face3d = (view as unknown as Partial<HdView>).portrait;
     this.status(me, dt, near, pad, H - pad, sim.left);
     this.board(sim, me, dt, near, pad);
     if (this.land) this.map(sim, me, W - pad, H - pad - 40 * u);
@@ -336,7 +336,7 @@ export class HudHd extends Hud {
     // Hints point at your plane; announcements hang under the clock.
     const hint = !me.alive ? '' : me.x < 0 || me.y < 0 || me.x > WORLD || me.y > WORLD ? 'VETAR TE VRAĆA' : me.hot ? 'PREGREJANO,|PUSTI OKIDAČ' : me.tired && me.input.drift ? 'DRIFT JE PRAZAN,|PUSTI SHIFT' : '';
     if (hint !== n.hint) { n.hint = hint; n.hintAge = 0; } else n.hintAge += dt;
-    if (hint) this.bubble(hint, m.x, Math.min(H - 96 * u, m.y + 118 * u), 18, spring(n.hintAge / 0.2), m.y > H * 0.45 ? pad + (W / u < 1000 ? 460 : 514) * u : 8 * u, W - pad - 176 * u, me.hot ? CORAL : GOLD);
+    if (hint) this.bubble(hint, m.x, Math.min(H - 96 * u, m.y + 118 * u), 18, spring(n.hintAge / 0.2), m.y > H * 0.45 ? pad + 330 * u : 8 * u, W - pad - 176 * u, me.hot ? CORAL : GOLD);
     n.dead = me.alive ? 0 : n.dead + dt;
     if (!me.alive) {
       const k = spring(n.dead / 0.22), y = H * 0.4, w = (this.wide('OBOREN!', 58) + 100 * u) * k, h = 84 * u * k;
@@ -371,7 +371,7 @@ export class HudHd extends Hud {
 
   /** Bottom left: pause, your pilot, life with the drift bar under it, and three skills. */
   private status(me: Plane, dt: number, near: (r: number) => number, x: number, bottom: number, time: number) {
-    const { ctx: c, u, now: n } = this, hp = me.alive ? me.hp / MAX_HP : 0;
+    const { ctx: c, now: n } = this, u = this.u * SCALE, hp = me.alive ? me.hp / MAX_HP : 0;
     // What just happened to the plane.
     if (n.last < 0) n.last = n.hp = n.lost = hp;
     if (hp < n.last - 0.001) { n.hit = 0; n.lostWait = 0.45; } else if (hp > n.last + 0.001 && me.alive && n.last > 0) n.heal = 0;
@@ -382,7 +382,7 @@ export class HudHd extends Hud {
     n.mix.forEach((v, i) => { n.mix[i] = v + ((i === want ? 1 : 0) - v) * near(12); });
     const flash = Math.max(0, 1 - n.hit / 0.22), pulse = bad && me.alive ? 0.5 + 0.5 * Math.sin(time * 9) : 0;
 
-    const tight = this.canvas.width / u < 1000, L = 146, bar = tight ? 268 : 322, R = L + bar, M = L + 124; // the bar gets thin at M
+    const L = 146, bar = 262, R = L + bar, M = L + 112; // the bar gets thin at M
     c.save(); c.translate(x + flash * Math.sin(n.hit * 80) * 3 * u, bottom - PANEL * u); c.scale(u, u);
     const at = (px: number, y: number) => px + (PANEL - y) * TILT;
 
@@ -397,8 +397,8 @@ export class HudHd extends Hud {
 
     // Your pilot.
     c.save(); this.block(36, 7, 100, PANEL - 7, 9); c.fillStyle = SLOT; c.fill(); c.clip();
-    const pic = this.pilotPicture(me.id, bad ? 1 : 0), jump = flash * 3;
-    c.drawImage(pic, 38, 7 + jump, 126, 76 + 4);
+    const pic = this.face3d?.(me.id, bad), jump = flash * 3;
+    c.imageSmoothingQuality = 'high'; if (pic) c.drawImage(pic, 36, 6 + jump, 126, 80);
     if (flash > 0) { c.globalAlpha = flash * 0.55; c.fillStyle = '#ff3b2e'; c.fillRect(30, 0, 150, PANEL); }
     if (pulse > 0) { c.globalAlpha = pulse * 0.22; c.fillStyle = '#ff2a1f'; c.fillRect(30, 0, 150, PANEL); }
     if (!me.alive) { c.globalAlpha = 0.62; c.fillStyle = SHELL; c.fillRect(30, 0, 150, PANEL); }
@@ -417,7 +417,7 @@ export class HudHd extends Hud {
     c.restore();
 
     // The number, on its own dark ground so it never fights with a colour.
-    this.plain(String(Math.ceil(me.alive ? me.hp : 0)) + ' / ' + MAX_HP, at(L + 3, 68), 68.5, 23.5, bad ? (pulse > 0.5 ? '#ff6a55' : '#ff9a8a') : '#ffffff');
+    this.plain(String(Math.ceil(me.alive ? me.hp : 0)) + ' / ' + MAX_HP, at(L + 3, 68), 68.5, 23, bad ? (pulse > 0.5 ? '#ff6a55' : '#ff9a8a') : '#ffffff');
 
     // Drift, with a mark at half: an empty bar works again from there.
     n.drift += (me.stamina - n.drift) * near(20);
@@ -426,24 +426,23 @@ export class HudHd extends Hud {
     c.save(); c.translate(D, 0); this.span(0, dw, 0, n.drift, me.tired ? '#7d3a4c' : this.paint('drift', dw + 20, '#8f76d6', '#a87bd8', '#ee6fb4')); c.restore();
     if (me.drifting) { c.globalAlpha = 0.35; this.span(D, dw, 0, n.drift, '#ffffff'); c.globalAlpha = 1; }
     c.restore();
-    this.plain('DRIFT', at(D + 8, 39), 39.5, 11, '#ffffff'); this.plain('SHIFT', at(R - 7, 39), 39.5, 10, 'rgba(255,255,255,.62)', 'right');
     const mx = at(D + dw / 2, 39), wide = 4.4, on = !me.tired || Math.sin(time * 14) > 0;
     c.beginPath(); c.moveTo(mx - wide, 28.5); c.lineTo(mx + wide, 28.5); c.lineTo(mx - wide, 49.5); c.lineTo(mx + wide, 49.5); c.closePath(); c.fillStyle = on ? '#e8230c' : '#ffffff'; c.strokeStyle = SHELL; c.lineWidth = 2.5; c.lineJoin = 'round'; c.stroke(); c.fill();
 
     // Skills: white means ready, grey fills up while it loads.
     const boost = me.boostLeft > 0 ? me.boostLeft / tune.boostTime : 1 - me.boostWait / Math.max(0.01, tune.boostDelay), roll = me.roll > 0 ? me.roll / ROLL.time : 1 - me.rollWait / ROLL.wait;
     n.boost += (boost - n.boost) * near(24); n.roll += (roll - n.roll) * near(24); n.gun += (1 - me.heat - n.gun) * near(24);
-    const cells: [Icon, string, number, number, boolean, boolean, string][] = [
-      ['boost', 'SPACE', 1.55, n.boost, me.boostLeft > 0, me.boostLeft <= 0 && boost < 1, '#3fd0ff'], ['roll', 'Q', 1, n.roll, me.roll > 0, me.roll <= 0 && me.rollWait > 0, '#3fd0ff'], [me.weapon, 'E', 1, n.gun, false, me.hot, me.heat > 0.65 ? '#ff8a2e' : READY]];
-    const X = M + 25, room = R + 2 - X, one = (room - 10) / 3.55;
+    const cells: [Icon, number, boolean, boolean, string][] = [
+      ['boost', n.boost, me.boostLeft > 0, me.boostLeft <= 0 && boost < 1, '#3fd0ff'], ['roll', n.roll, me.roll > 0, me.roll <= 0 && me.rollWait > 0, '#3fd0ff'], [me.weapon, n.gun, false, me.hot, me.heat > 0.65 ? '#ff8a2e' : READY]];
+    const X = M + 25, room = R + 2 - X, one = (room - 10) / 3;
     this.block(X - 6, 59, room + 13, PANEL, 9); c.fillStyle = SHELL; c.fill();
     let cx = X;
-    cells.forEach(([icon, key, size, v, use, wait, tone], i) => {
-      const w = one * size, y0 = 64, y1 = PANEL - 5, my = (y0 + y1) / 2, gun = i === 2, hot = gun && me.hot;
+    cells.forEach(([icon, v, use, wait, tone], i) => {
+      const w = one, y0 = 64, y1 = PANEL - 5, my = (y0 + y1) / 2, gun = i === 2, hot = gun && me.hot;
       if (!wait && !n.was[i]) n.ready[i] = 0; else n.ready[i] += dt;
       n.was[i] = wait ? 0 : 1;
-      const pop = Math.max(0, 1 - n.ready[i] / 0.3), label = this.plainWide(key, 11), ix = at(cx + (w - 17 - label) / 2 + 6, my);
-      const marks = (col: string) => { this.icon(icon, ix, my, 6.6, col); this.plain(key, ix + 11.5, my + 0.5, 11, col); };
+      const pop = Math.max(0, 1 - n.ready[i] / 0.3), ix = at(cx + w / 2, my);
+      const marks = (col: string) => this.icon(icon, ix, my, 8, col);
       c.save(); this.block(cx, y0, w, y1, 4); c.fillStyle = hot && Math.sin(time * 14) > 0 ? '#7a1a10' : SLOT; c.fill(); c.clip();
       marks('#c9cacd');
       const s = PANEL * TILT, q = cx + w * unit(v) + (v >= 0.995 ? 9 : 0);
@@ -473,15 +472,8 @@ export class HudHd extends Hud {
     const c = this.ctx; c.font = `700 ${size}px Jost, "Century Gothic", sans-serif`; c.letterSpacing = size * 0.02 + 'px'; c.textBaseline = 'alphabetic';
     c.textAlign = align; c.fillStyle = color; c.fillText(s, x, y + size * 0.35);
   }
-  private plainWide(s: string, size: number) { const c = this.ctx; c.font = `700 ${size}px Jost, "Century Gothic", sans-serif`; c.letterSpacing = size * 0.02 + 'px'; return c.measureText(s).width; }
-  private pilotPicture(id: number, mood: number) {
-    const key = id + '_' + mood, k = Math.max(1, Math.ceil(this.u * 2)) , was = this.faces.get(key);
-    if (was && was.width === 126 * k) return was;
-    const a = document.createElement('canvas'); a.width = 126 * k; a.height = 80 * k;
-    const x = a.getContext('2d')!; x.scale(k, k); drawPilot(x, COATS[id % COATS.length], mood > 0);
-    this.faces.set(key, a);
-    return a;
-  }
+  /** Set by the view: a picture of the pilot, calm or in trouble. */
+  private face3d?: (id: number, hurt: boolean) => HTMLCanvasElement;
   private pauseBox = [0, 0, 0, 0];
   /** Is this spot (in screen pixels) on the pause button? */
   pauseHit(x: number, y: number) { const k = this.canvas.width / Math.max(1, this.canvas.clientWidth), [a, b, w, h] = this.pauseBox; return x * k > a && x * k < a + w && y * k > b && y * k < b + h; }

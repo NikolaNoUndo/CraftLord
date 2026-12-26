@@ -286,7 +286,8 @@ function water(river: Bend[], tex: Record<string, THREE.IUniform>) {
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('run', new THREE.Float32BufferAttribute(run, 2)); g.setAttribute('way', new THREE.Float32BufferAttribute(way, 2)); g.setIndex(idx);
   const mesh = new THREE.Mesh(g, new THREE.ShaderMaterial({
-    uniforms: { ...uniforms, ...tex }, transparent: true, side: THREE.DoubleSide,
+    // Blended, but in line with solid things: clouds are drawn over it.
+    uniforms: { ...uniforms, ...tex }, blending: THREE.CustomBlending, side: THREE.DoubleSide,
     vertexShader: `attribute vec2 run,way; varying vec2 q,t; varying vec3 wp; void main(){ q=run; t=way; vec4 p=modelMatrix*vec4(position,1.); wp=p.xyz; gl_Position=projectionMatrix*viewMatrix*p; }`,
     fragmentShader: `${GLSL} uniform sampler2D mask,grain,relief; varying vec2 q,t; varying vec3 wp;
       void main(){ vec2 p=wp.xz; if(min(p.x,p.y)<0.||max(p.x,p.y)>${SIZE})discard;
@@ -310,6 +311,6 @@ function water(river: Bend[], tex: Record<string, THREE.IUniform>) {
         float fd=dist*uHaze; c=mix(c,sky(v),(1.-exp(-fd*fd*fd*1.6))*.9);
         gl_FragColor=vec4(c,smoothstep(-.7,.6,d)*mix(.62,.97,smoothstep(0.,6.5,d))); }`,
   }));
-  mesh.position.y = WATER;
+  mesh.position.y = WATER; mesh.renderOrder = -4.5;
   return mesh;
 }

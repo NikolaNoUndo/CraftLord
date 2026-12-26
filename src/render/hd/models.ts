@@ -97,7 +97,6 @@ export function nature(): Record<string, [THREE.BufferGeometry, THREE.BufferGeom
 export { type Built, buildings, sails } from './village';
 
 // ---- clouds ----------------------------------------------------------------
-export { cloud } from './clouds';
 
 // ---- aircraft --------------------------------------------------------------
 export interface Coat { main: string; light: string; dark: string }

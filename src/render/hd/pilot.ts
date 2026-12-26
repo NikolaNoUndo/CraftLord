@@ -1,64 +1,73 @@
-// The pilot on your panel, drawn in code: leather helmet, goggles, a scarf in the
-// colour of the plane. The picture is 126 x 80; the panel cuts its sides at a slant.
-export interface Dress { main: string; light: string; dark: string }
+// The pilot on your panel: a small, simple 3D bust. It is rendered once for each
+// mood and then used as a picture.
+import * as THREE from 'three';
+import { FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js';
+import { lin } from './kit';
 
-const LINE = '#17110f';
+const W = 504, H = 320;
 
-export function drawPilot(c: CanvasRenderingContext2D, coat: Dress, hurt: boolean) {
-  const path = (d: string, fill?: string | CanvasGradient, line = 0) => { const p = new Path2D(d); if (fill) { c.fillStyle = fill; c.fill(p); } if (line) { c.lineWidth = line; c.strokeStyle = LINE; c.stroke(p); } return p; };
-  const down = (a: string, b: string, y0: number, y1: number) => { const g = c.createLinearGradient(0, y0, 0, y1); g.addColorStop(0, a); g.addColorStop(1, b); return g; };
-  c.lineJoin = c.lineCap = 'round';
+function bust(coat: { main: string; light: string }, hurt: boolean) {
+  const g = new THREE.Group(), head = new THREE.Group();
+  const mat = (color: string, rough: number, metal = 0) => new THREE.MeshStandardMaterial({ color: lin(color), roughness: rough, metalness: metal });
+  const leather = mat('#8d5230', 0.5), dark = mat('#2c2220', 0.6), skin = mat('#eeb48e', 0.62), brass = mat('#d3a24c', 0.28, 1), wool = mat('#efe0c4', 1), jacket = mat('#5a3522', 0.55), scarf = mat(coat.main, 0.75), badge = mat(coat.light, 0.4), hair = mat('#3a2016', 0.8);
+  const glass = new THREE.MeshPhysicalMaterial({ color: lin(hurt ? '#e8421e' : '#1d6fb0'), roughness: 0.08, clearcoat: 1, clearcoatRoughness: 0.04, emissive: lin(hurt ? '#c22a10' : '#0b3f70'), emissiveIntensity: hurt ? 0.9 : 0.6 });
+  const add = (to: THREE.Object3D, geo: THREE.BufferGeometry, m: THREE.Material, at: number[], size: number[] = [1, 1, 1], turn: number[] = [0, 0, 0]) => { const o = new THREE.Mesh(geo, m); o.position.set(at[0], at[1], at[2]); o.scale.set(size[0], size[1], size[2]); o.rotation.set(turn[0], turn[1], turn[2]); o.castShadow = o.receiveShadow = true; to.add(o); return o; };
+  const ball = new THREE.SphereGeometry(1, 48, 32);
+  // Face, then the helmet pulled over it from behind.
+  add(head, ball, skin, [0, -0.12, 0.1], [0.86, 0.98, 0.92]); add(head, ball, skin, [0, -0.66, 0.34], [0.56, 0.42, 0.56]);
+  add(head, ball, skin, [0, -0.22, 1.08], [0.14, 0.2, 0.17], [-0.25, 0, 0]);
+  add(head, ball, leather, [0, 0.16, -0.12], [1.05, 1.05, 1.08]);
+  add(head, new THREE.TorusGeometry(0.93, 0.07, 12, 60, Math.PI), leather, [0, 0.3, 0.3], [1, 0.92, 1], [0.12, 0, 0]);
+  for (const s of [-1, 1]) {
+    add(head, ball, leather, [s * 0.86, -0.32, 0.12], [0.26, 0.62, 0.42]);
+    add(head, new THREE.CylinderGeometry(0.3, 0.34, 0.16, 32), dark, [s * 1.08, -0.16, 0.08], [1, 1, 1], [0, 0, Math.PI / 2]);
+    add(head, new THREE.CylinderGeometry(0.2, 0.2, 0.2, 32), badge, [s * 1.1, -0.16, 0.08], [1, 1, 1], [0, 0, Math.PI / 2]);
+    add(head, new THREE.TorusGeometry(0.33, 0.085, 16, 40), brass, [s * 0.385, 0.12, 1.04], [1, 0.94, 1], [0, s * 0.3, 0]);
+    add(head, new THREE.CylinderGeometry(0.34, 0.36, 0.3, 40), dark, [s * 0.36, 0.12, 0.88], [1, 1, 0.94], [Math.PI / 2, 0, s * -0.3]);
+    add(head, ball, glass, [s * 0.385, 0.12, 1.01], [0.31, 0.29, 0.1], [0, s * 0.3, 0]);
+    add(head, ball, hair, [s * 0.19, -0.44, 0.97], [0.25, 0.1, 0.13], [0, s * 0.35, s * -0.32]);
+  }
+  add(head, new THREE.TorusGeometry(1.06, 0.1, 12, 60), dark, [0, 0.14, -0.08], [1.0, 1.06, 1.2], [Math.PI / 2, 0, 0]);
+  add(head, new THREE.CapsuleGeometry(0.035, 0.12, 6, 12), brass, [0, 0.16, 1.1], [1, 1, 1], [0, 0, Math.PI / 2]);
+  if (hurt) add(head, new THREE.CapsuleGeometry(0.075, 0.2, 6, 16), wool, [0, -0.62, 0.89], [1, 1, 0.4], [0, 0, Math.PI / 2]);
+  add(head, new THREE.TorusGeometry(0.78, 0.055, 10, 40, Math.PI), dark, [0, -0.5, 0.16], [1, 0.8, 1], [0.35, 0, Math.PI]);
+  head.rotation.set(hurt ? 0.12 : 0.02, 0.5, hurt ? 0.07 : 0);
+  g.add(head);
+  add(g, new THREE.TorusGeometry(0.62, 0.27, 16, 48), scarf, [0.02, -1.22, 0.05], [1.05, 1, 0.72], [Math.PI / 2 - 0.12, 0, 0]);
+  add(g, new THREE.TorusGeometry(1.0, 0.36, 16, 48), wool, [0, -1.62, -0.05], [1.1, 1, 0.9], [Math.PI / 2 - 0.1, 0, 0]);
+  add(g, ball, jacket, [0, -2.6, -0.1], [2.1, 1.25, 1.3]);
+  return g;
+}
 
-  // Behind: the plane's colours in broad slanted stripes.
-  c.fillStyle = coat.main; c.fillRect(0, 0, 126, 80);
-  c.fillStyle = 'rgba(10,8,12,.42)'; c.fillRect(0, 0, 126, 80);
-  path('M92 0H126V22L104 80H62Z', coat.main);
-  path('M108 0H116L86 80H78Z', coat.light);
+export function renderPilot(gl: THREE.WebGLRenderer, env: THREE.Texture | null, coat: { main: string; light: string; dark: string }, hurt: boolean): HTMLCanvasElement {
+  const scene = new THREE.Scene(), cam = new THREE.PerspectiveCamera(26, W / H, 0.5, 30), man = bust(coat, hurt);
+  scene.environment = env; scene.environmentIntensity = 0.55;
+  const key = new THREE.DirectionalLight(lin('#fff0d8'), 4), rim = new THREE.DirectionalLight(lin(hurt ? '#ff7a5a' : '#bfe0ff'), 3.2);
+  key.position.set(3.5, 4, 5); rim.position.set(-4, 2.5, -3.5);
+  scene.add(man, key, rim); cam.position.set(0.05, -0.2, 6.6); cam.lookAt(0.05, -0.2, 0);
 
-  c.save(); c.translate(4, 3);
-  // Jacket with a sheepskin collar.
-  path('M4 84C6 70 16 64 32 61L74 62C90 65 98 72 102 84Z', down('#6b442b', '#3d2518', 60, 80), 2.2);
-  path('M14 80C10 68 20 59 33 58L42 80Z', '#ead9ba', 2);
-  path('M14 80C11 71 17 63 26 60C22 67 24 74 28 80Z', '#c2a987');
-  path('M96 82C98 70 88 62 76 61L68 82Z', '#ead9ba', 2);
-  // Scarf.
-  path('M30 60C38 66 62 69 78 60L82 70C70 79 42 80 28 71Z', coat.main, 2.2);
-  path('M29 66C42 74 66 75 81 66L82 70C70 79 42 80 28 71Z', 'rgba(20,8,14,.34)');
-  path('M44 67C42 71 42 74 43 77M60 68C61 71 61 74 60 77', undefined, 1.4);
+  const big = new THREE.WebGLRenderTarget(W, H, { type: THREE.HalfFloatType, samples: 4 }), flat = new THREE.WebGLRenderTarget(W, H, { depthBuffer: false });
+  const quad = new FullScreenQuad(new THREE.ShaderMaterial({
+    uniforms: { t: { value: big.texture } }, depthTest: false, vertexShader: 'varying vec2 u; void main(){ u=uv; gl_Position=vec4(position.xy,0.,1.); }',
+    fragmentShader: 'uniform sampler2D t; varying vec2 u; void main(){ vec4 c=texture2D(t,u); vec3 k=c.rgb/max(c.a,.001); k=k*(1.+k*.12)/(1.+k*.42); k=mix(k*12.92,1.055*pow(max(k,0.),vec3(1./2.4))-.055,step(.0031308,k)); gl_FragColor=vec4(k,c.a); }',
+  }));
+  const was = { target: gl.getRenderTarget(), color: gl.getClearColor(new THREE.Color()), alpha: gl.getClearAlpha(), shadows: gl.shadowMap.enabled };
+  const px = new Uint8Array(W * H * 4);
+  gl.shadowMap.enabled = false; gl.setClearColor(0, 0);
+  gl.setRenderTarget(big); gl.clear(); gl.render(scene, cam);
+  gl.setRenderTarget(flat); gl.clear(); quad.render(gl);
+  gl.readRenderTargetPixels(flat, 0, 0, W, H, px);
+  gl.setRenderTarget(was.target); gl.setClearColor(was.color, was.alpha); gl.shadowMap.enabled = was.shadows;
+  big.dispose(); flat.dispose(); quad.material.dispose(); quad.dispose();
+  man.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) { m.geometry.dispose(); (m.material as THREE.Material).dispose(); } });
 
-  // Face, turned a little to the right.
-  const skin = path('M42 22L80 21C84 26 84 31 84 35L90 44C91 46 89 47.500 86 48C87 50 87 51 86 53C87 55 86 56.500 85 57C85 62 82 66 76 67C66 68 52 63 45 54Z', '#eab68e', 2.2);
-  c.save(); c.clip(skin);
-  path('M40 20H92V41C78 45 62 44 52 48C54 58 62 66 76 67L74 74L38 66Z', '#c98a65'); // shadow of the goggles and the jaw
-  path('M84 35L90 44C91 46 89 47.500 86 48L80 47C82 44 82 40 80 36Z', '#f3c7a3');
-  c.restore();
-  path('M80 47.500C82 48.600 84 48.600 86 48', undefined, 1.5); // nose
-  path(hurt ? 'M71 55.500C76 53 81 53.200 85.500 55.200L85 57.400C81 56 76 56.200 72 57.800Z' : 'M73 54.500C77 55.300 81.500 55 86 53.600', hurt ? '#fff4e6' : undefined, 1.6); // mouth
-  path('M77 60.500C79 61.200 81 61 82.500 60.200', undefined, 1.1);
-  if (hurt) { path('M57 53L66 50.500L67.500 54.500L58.500 57Z', '#f7ead2', 1.3); path('M60.500 52L62 56M63.500 51.200L65 55.200', undefined, 0.8); path('M52 50C53 53 52 55 53 58', undefined, 0); }
-
-  // Helmet.
-  const cap = path('M78 25C82 13 72 2 52 1C28 0 14 14 15 33C15 46 20 57 30 63C36 66 43 66 47 62C44 56 44 50 48 44C52 38 48 30 56 27C63 24.500 71 24 78 25Z', down('#a9683a', '#6d3d22', 2, 62), 2.4);
-  c.save(); c.clip(cap);
-  path('M12 20C16 44 26 58 48 66L20 70L6 40Z', 'rgba(38,16,10,.42)');
-  path('M36 5C48 1 64 4 72 12C62 8 48 8 38 13Z', 'rgba(255,214,160,.42)');
-  c.setLineDash([2.2, 2.2]); path('M27 6C22 18 24 30 34 40M55 1C57 10 57 18 55 27', undefined, 1); c.setLineDash([]);
-  c.restore();
-  path('M42 60C48 68 60 72 70 68', undefined, 4.2); c.lineWidth = 2; c.strokeStyle = '#7a4527'; c.stroke(new Path2D('M42 60C48 68 60 72 70 68')); // chin strap
-  // Ear piece.
-  c.beginPath(); c.arc(32, 45, 9.5, 0, 7); c.fillStyle = '#4c2a19'; c.fill(); c.lineWidth = 2.2; c.strokeStyle = LINE; c.stroke();
-  c.beginPath(); c.arc(32, 45, 5.4, 0, 7); c.fillStyle = coat.light; c.fill(); c.lineWidth = 1.6; c.stroke();
-  c.beginPath(); c.arc(32, 45, 1.8, 0, 7); c.fillStyle = LINE; c.fill();
-
-  // Goggles.
-  path('M15 26C24 24 36 25 50 28L50 38C38 34 26 33 16 35Z', '#2c2422', 2);
-  path('M16 27.500C26 26 38 27.500 49 30', undefined, 0);
-  path('M70 32L79 31L79 36L70 38Z', '#8a6a35', 1.8);
-  const lens = hurt ? ['#ffd08a', '#e2482a'] : ['#bff3ff', '#2f8fd0'];
-  for (const [d, glass, shine] of [
-    ['M50 27C56 23 67 24 72 28C75 32 74 41 69 44.500C63 48 54 47 50 43C46 39 46 31 50 27Z', 'M52 29.500C57 26.500 66 27 70 30.500C72 33.500 71 39.500 67.500 42C63 44.700 55.500 44 52.500 41C49.500 38 49.500 32.500 52 29.500Z', 'M56 28L62 27.500L55 43L52 40.500Z'],
-    ['M77 27C81 24 86 25 88 28C90 32 90 39 87 42.500C84 45.500 79 45 77 42C74.500 38 74.500 31 77 27Z', 'M79 29C81.500 27.200 84.500 27.500 86 30C87.300 33 87.300 37.500 85.500 40.200C83.500 42.500 80.500 42 79 39.800C77.300 36.800 77.300 32 79 29Z', 'M82 28.300L84.500 28.700L80.500 41L79 39.500Z'],
-  ]) { path(d, '#caa056', 2.2); const g = path(glass, down(lens[0], lens[1], 27, 44), 1.4); c.save(); c.clip(g); path(shine, 'rgba(255,255,255,.75)'); path('M46 26H90V31C78 29 60 29 46 33Z', 'rgba(20,14,20,.3)'); c.restore(); }
-  if (hurt) path('M66 28L63 34L67 36L64 42M67 36L71 37', undefined, 1);
-  c.restore();
+  const cut = document.createElement('canvas'), all = document.createElement('canvas');
+  cut.width = all.width = W; cut.height = all.height = H;
+  const c = cut.getContext('2d')!, img = c.createImageData(W, H);
+  for (let y = 0; y < H; y++) img.data.set(px.subarray((H - 1 - y) * W * 4, (H - y) * W * 4), y * W * 4);
+  c.putImageData(img, 0, 0);
+  // Behind the pilot: the colour of the plane, darker to the left.
+  const a = all.getContext('2d')!, back = a.createLinearGradient(0, H, W, 0);
+  back.addColorStop(0, coat.dark); back.addColorStop(1, coat.main); a.fillStyle = back; a.fillRect(0, 0, W, H); a.drawImage(cut, 0, 0);
+  return all;
 }

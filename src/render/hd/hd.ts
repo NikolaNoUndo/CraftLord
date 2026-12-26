@@ -6,19 +6,19 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
-import { WORLD } from '../../sim/config';
 import { PICKUPS, type PickupKind, type Plane, type Sim } from '../../sim/sim';
 import type { GameMap } from '../map';
 import { noise } from '../px';
 import { View } from '../view';
-import { FLOOR, cloudMaterials, cloudSea, wispQuads } from './clouds';
+import { Clouds } from './clouds';
 import { Effects, Vapour, chimneySmoke } from './effects';
 import { grow } from './green';
 import { GLSL, L, SUN, dress, lin, model, part, uniforms } from './kit';
 import { type Land, makeLand } from './land';
-import { COATS, type Craft, airship, balloon, buildings, cloud, craft, crateBox, crateMaterial, sails, wave } from './models';
+import { COATS, type Craft, airship, balloon, buildings, craft, crateBox, crateMaterial, sails, wave } from './models';
 import { wallMaterial } from './village';
 import { LEVELS, Pace } from './pace';
+import { renderPilot } from './pilot';
 
 const CHUNK = 320; // props are grouped, so what is off screen costs nothing
 const SHADOW = 1180; // width of the area with sun shadows
@@ -45,7 +45,7 @@ export class HdView extends View {
   private lean = 0;
   private away = 0;
   private blades: THREE.Mesh;
-  private clouds = new THREE.Group();
+  private clouds!: Clouds;
   private crates = new Map<number, THREE.Group>();
   private crateMats = {} as Record<PickupKind, THREE.Material>;
   private crateGeo = crateBox();
@@ -71,10 +71,12 @@ export class HdView extends View {
 
     this.addLand(map);
     this.addProps(map);
+    // Land first, then the clouds over it, then everything that flies.
+    this.scene.traverse((o) => { if ((o as THREE.Mesh).isMesh && o.renderOrder > -10) o.renderOrder = o.renderOrder < 0 ? o.renderOrder : -5; });
     this.addClouds(map);
     this.blades = new THREE.Mesh(sails(), dress(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8 }), { key: 'house' }));
     this.blades.position.set(map.mill.x, map.height(map.mill.x, map.mill.y) + 29, map.mill.y + 9.5);
-    this.blades.castShadow = true;
+    this.blades.castShadow = true; this.blades.renderOrder = -5;
     this.scene.add(this.blades, this.zep.root);
     for (const k of PICKUPS) this.crateMats[k] = crateMaterial(k);
 
@@ -130,6 +132,7 @@ export class HdView extends View {
     c.setSize(this.width, this.height);
     this.bloom.enabled = q.bloom > 0;
     if (q.bloom > 0 && q.bloom < 1) this.bloom.setSize(this.width * q.bloom, this.height * q.bloom);
+    this.clouds.resize(this.width, this.height, [420e3, 330e3, 250e3, 180e3, 130e3, 90e3][this.pace.level]);
     this.grade.uniforms.aspect.value = this.width / this.height;
     this.grade.uniforms.px.value.set(1 / this.width, 1 / this.height).multiplyScalar(samples ? 0 : 1);
     // Slow computers get the lighter plants closer to the camera.
@@ -175,7 +178,7 @@ export class HdView extends View {
       gl.setRenderTarget(composer.readBuffer);
       const ready = gl.compileAsync(scene, camera);
       gl.setRenderTarget(null); keep();
-      await Promise.race([ready, new Promise((r) => setTimeout(r, 20000))]);
+      await Promise.race([Promise.all([ready, this.clouds.ready(gl, camera)]), new Promise((r) => setTimeout(r, 20000))]);
       if (gl.getContext().isContextLost()) throw new Error('context lost');
       const hidden: THREE.Object3D[] = [];
       scene.traverse((o) => {
@@ -188,6 +191,7 @@ export class HdView extends View {
       composer.render = render; composer.renderToScreen = false;
       composer.render(0);
       for (const o of hidden) o.frustumCulled = true;
+      this.portrait(me.id, false); this.portrait(me.id, true);
     } finally {
       composer.render = render; composer.renderToScreen = true;
       gl.setRenderTarget(null); keep();
@@ -265,25 +269,8 @@ export class HdView extends View {
   }
 
   private addClouds(map: GameMap) {
-    const { sea, mist, lone, floor, wisp } = cloudMaterials(), g = [0, 1, 2].map(cloud);
-    // Thin single clouds between the planes and the land.
-    const many = Math.round((WORLD / 610) ** 2);
-    for (let k = 0; k < many; k++) {
-      const c = new THREE.Mesh(g[k % 3], lone), s = 0.8 + ((k * 0.37) % 1) * 0.75;
-      c.position.set(((k * 0.618 + 0.1) % 1) * WORLD, 112 + (k % 3) * 26, ((k + 0.5) / many) * WORLD);
-      c.scale.set(s * 1.15, s, s); c.rotation.y = k * 2.4; c.renderOrder = 1;
-      this.clouds.add(c);
-    }
-    this.scene.add(this.clouds);
-    const bank = cloudSea((x, y) => map.height(x, y) * 1.15, map.props.filter((p) => !/tree|pine|rust|bush|rock|hay/.test(p.kind)));
-    for (const piece of bank.sea) this.scene.add(new THREE.Mesh(piece, sea));
-    for (const piece of bank.mist) this.scene.add(new THREE.Mesh(piece, mist));
-    const soft = new THREE.Mesh(wispQuads(bank.wisps), wisp);
-    soft.frustumCulled = false; soft.renderOrder = 2;
-    this.scene.add(soft);
-    const below = new THREE.Mesh(new THREE.PlaneGeometry(WORLD * 6, WORLD * 6).rotateX(-Math.PI / 2), floor);
-    below.position.set(WORLD / 2, FLOOR, WORLD / 2);
-    this.scene.add(below);
+    this.clouds = new Clouds((x, y) => this.land.height(x, y), map.props.filter((p) => !/tree|pine|rust|bush|rock|hay/.test(p.kind)));
+    this.scene.add(this.clouds.floor, this.clouds.sheet);
   }
 
   // ---- smoke, fire and trails -------------------------------------------------
@@ -353,6 +340,14 @@ export class HdView extends View {
     this.camera.rotateZ(-this.lean * 0.13 + sx * 0.0035);
     this.camera.updateMatrixWorld();
   }
+  private faces = new Map<string, HTMLCanvasElement>();
+  /** The pilot for the panel, rendered once for each mood. */
+  portrait = (id: number, hurt: boolean) => {
+    const key = id + (hurt ? '!' : '');
+    let c = this.faces.get(key);
+    if (!c) this.faces.set(key, (c = renderPilot(this.gl, this.scene.environment, COATS[id % COATS.length], hurt)));
+    return c;
+  };
   zepHit() { this.zepFlash = 1; }
 
   // ---- drawing ----------------------------------------------------------------
@@ -371,7 +366,6 @@ export class HdView extends View {
     for (const axis of SUN_AXES) { const a = aim.dot(axis); aim.addScaledVector(axis, Math.round(a / px) * px - a); }
     this.sun.position.copy(this.sun.target.position).addScaledVector(SUN, 900);
     this.blades.rotation.z = -time * 0.9;
-    this.clouds.position.x = Math.sin(time * 0.03) * 60;
 
     for (const p of sim.planes) {
       const m = this.crafts[p.id], v = this.pose(p, alpha, dt, time, ease);
@@ -418,6 +412,7 @@ export class HdView extends View {
     this.beat = !this.beat;
     sm.autoUpdate = false;
     sm.needsUpdate = this.beat || !this.sun.shadow.map;
+    this.clouds.draw(this.gl, this.camera);
     this.composer.render(dt);
   }
 }
