@@ -230,7 +230,7 @@ export class HudHd extends Hud {
     if (me.drifting && me.alive) { n.ringAt = me.driftTime; n.ringHit = 0; } else if (n.ring > 0.9 && n.ringAt >= PERFECT.from && n.ringAt <= PERFECT.to) n.ringHit = 1;
     n.ring += ((me.drifting && me.alive ? 1 : 0) - n.ring) * near(me.drifting ? 26 : 9);
     if (n.ring > 0.03 && me.alive) {
-      const r = (98 + (n.ringHit ? 20 * (1 - n.ring) : 0)) * u, a0 = Math.PI * 0.2, span = Math.PI * 0.6, ang = (t: number) => a0 + span * (1 - unit(t / tune.driftMax)), good = inside || n.ringHit > 0;
+      const r = (112 + (n.ringHit ? 20 * (1 - n.ring) : 0)) * u, a0 = Math.PI * 0.2, span = Math.PI * 0.6, ang = (t: number) => a0 + span * (1 - unit(t / tune.driftMax)), good = inside || n.ringHit > 0;
       const arc = (w: number, col: string, a: number, b: number) => { c.lineWidth = w * u; c.strokeStyle = col; c.beginPath(); c.arc(m.x, m.y, r, a, b); c.stroke(); };
       c.lineCap = 'butt'; c.globalAlpha = n.ring;
       arc(20, INK, a0 - 0.035, a0 + span + 0.035); arc(12, NONE, a0, a0 + span);
@@ -275,15 +275,15 @@ export class HudHd extends Hud {
       const s = at(p.x, p.y);
       if (p.left <= 0 || s.behind) continue;
       const age = 0.75 - p.left, k = spring(age / 0.14) * (p.left < 0.12 ? p.left / 0.12 : 1), y = s.y - 40 * u - p.rise * u;
-      if (/\p{L}/u.test(p.text)) { const w = (this.wide(p.text, 20) + 34 * u) * k, h = 32 * u * k; this.plate(s.x - w / 2, y - h / 2, w, h, p.color === '#ffc857' ? GOLD : CREAM, true); if (k > 0.05) this.word(p.text, s.x, y, 20 * k, INK, 'center'); }
-      else this.loose(p.text, s.x, y, p.text.endsWith('!') ? 34 : 26, p.text.startsWith('-') ? '#ff6a55' : p.text.endsWith('!') ? GOLD : CREAM, k);
+      if (/\p{L}/u.test(p.text)) { const w = (this.wide(p.text, 20) + 34 * u) * k, h = 32 * u * k; this.plate(s.x - w / 2 - 6 * u * k, y - h / 2 - 3 * u * k, w + 12 * u * k, h + 6 * u * k, INK, true); this.plate(s.x - w / 2, y - h / 2, w, h, p.color === '#ffc857' ? GOLD : CREAM, true); if (k > 0.05) this.word(p.text, s.x, y, 20 * k, INK, 'center'); }
+      else this.loose(p.text, s.x + 44 * u, y, p.text.endsWith('!') ? 34 : 26, p.text.startsWith('-') ? '#ff6a55' : p.text.endsWith('!') ? GOLD : CREAM, k);
     }
     this.pops = this.pops.filter((p) => p.left > 0);
 
     // Hints point at your plane; announcements hang under the clock.
     const hint = !me.alive ? '' : me.x < 0 || me.y < 0 || me.x > WORLD || me.y > WORLD ? 'VETAR TE VRAĆA' : me.hot ? 'PREGREJANO, PUSTI OKIDAČ' : me.tired && me.input.drift ? 'DRIFT JE PRAZAN, PUSTI SHIFT' : '';
     if (hint !== n.hint) { n.hint = hint; n.hintAge = 0; } else n.hintAge += dt;
-    if (hint) this.bubble(hint, m.x, Math.min(H - 80 * u, m.y + 104 * u), 19, true, spring(n.hintAge / 0.2), me.hot ? CORAL : undefined);
+    if (hint) this.bubble(hint, m.x, Math.min(H - 80 * u, m.y + 118 * u), 19, true, spring(n.hintAge / 0.2), me.hot ? CORAL : undefined);
     n.dead = me.alive ? 0 : n.dead + dt;
     if (!me.alive) {
       const k = spring(n.dead / 0.22), y = H * 0.4, w = (this.wide('OBOREN!', 58) + 100 * u) * k, h = 84 * u * k;
@@ -301,7 +301,8 @@ export class HudHd extends Hud {
   private status(me: Plane, dt: number, near: (r: number) => number, x: number, bottom: number, low: boolean, blink: boolean) {
     const { u, now: n } = this, hp = me.alive ? me.hp / MAX_HP : 0, r = 29 * u, ty = bottom - 22 * u - r, y = ty - r - 56 * u, h = 42 * u;
     n.hp += (hp - n.hp) * near(18); n.lost = Math.max(n.hp, n.lost - dt * 0.55);
-    if (low) { const w = this.wide('OŠTEĆEN AVION', 15) + 24 * u; this.plate(0, y - 30 * u, x + w, 27 * u, CREAM); this.word('OŠTEĆEN AVION', x, y - 16.5 * u, 15, CORAL); }
+    const tight = this.canvas.width / u < 1000; // narrow window: the weapon goes on top, clear of the hints
+    if (low) { const w = this.wide('OŠTEĆEN AVION', 15) + 24 * u, q = y - (tight && me.weapon !== 'gun' ? 75 : 30) * u; this.plate(0, q, x + w, 27 * u, CREAM); this.word('OŠTEĆEN AVION', x, q + 13.5 * u, 15, CORAL); }
     this.plate(0, y, x + 322 * u, h, low && blink ? INK : CORAL);
     this.blocks(x, y + 10 * u, 236 * u, 22 * u, 10, n.hp, CREAM, low && blink ? NONE : DARK, n.lost);
     this.word(String(Math.ceil(me.alive ? me.hp : 0)), x + 298 * u, y + h / 2, 27, CREAM, 'right');
@@ -317,10 +318,10 @@ export class HudHd extends Hud {
     if (me.weapon !== n.weapon) { n.weapon = me.weapon; n.weaponAge = 0; } else n.weaponAge += dt;
     const gx = cx + step * 3 + 6 * u;
     if (me.weapon !== 'gun') { // a found weapon: its name and how long it lasts
-      const px = gx + r * 0.8, w = 150 * u;
-      this.plate(px, ty - 21 * u, w, 42 * u, INK);
-      this.word(WEAPONS[me.weapon], px + r * 0.7, ty - 7 * u, 17);
-      this.blocks(px + r * 0.7, ty + 7 * u, 96 * u, 8 * u, 9, me.weaponLeft / WEAPON_TIME, PICK_COLOR[me.weapon], NONE, 0, 2);
+      const px = tight ? 0 : gx + r * 0.8, tx = tight ? x : px + r * 0.7, py = tight ? y - 45 * u : ty - 21 * u;
+      this.plate(px, py, tx - px + 126 * u, 42 * u, INK);
+      this.word(WEAPONS[me.weapon], tx, py + 14 * u, 17);
+      this.blocks(tx, py + 28 * u, 96 * u, 8 * u, 9, me.weaponLeft / WEAPON_TIME, PICK_COLOR[me.weapon], NONE, 0, 2);
     }
     this.tile(me.weapon, 'E', gx, ty, r, n.heat, me.hot && blink ? INK : CORAL, n.weaponAge, true, CREAM, CREAM, INK);
   }
