@@ -195,7 +195,7 @@ const PAINT = /* glsl */ `
     c*=mix(.6,1.,smoothstep(-19.,-6.,vP.y)); }
   else { float r=max(abs(vP.x),abs(vP.y)), wr=max(fw.x,fw.y)*.7+.01; c=mix(uMain,uLight,under(19.8-r,wr)); c=mix(c,uScarf,band(r,19.,19.8,wr)); c=mix(c,uLight,band(r,16.6,17.4,wr)); c*=1.-.5*hair(vP.z-52.,.14,fw.z+.01); }
   if(kd>2.5&&kd<16.&&(kd<10.5||kd>12.5)) c*=.9+.12*vn(vP.xz*.55+vP.y*.5)+.08*vn(vP.xz*2.3+vP.y*1.9); // sun and weather
-  if(uFx.z>.01){ float lo=1.-uFx.z*.62; vec2 sp=vP.xz*(uStyle<0.?.12:.3)+vP.y*.2+uStyle*7.; burn=smoothstep(lo,lo+.26,fbm(sp)+.3*(vn(sp*7.)-.5)+.1*smoothstep(6.,-8.,vP.z)); float b=burn; c=mix(c,vec3(.03,.024,.022),b*.85); coat1*=1.-b*.9; rough1=mix(rough1,.9,b); }
+  if(uFx.z>.01){ float lo=1.-uFx.z*.62; vec2 sp=vP.xz*(uStyle<0.?.1:.15)+vP.y*.2+uStyle*7.; burn=smoothstep(lo,lo+.26,fbm(sp)+.12*(vn(sp*5.)-.5)+.1*smoothstep(6.,-8.,vP.z)); float b=burn; c=mix(c,vec3(.03,.024,.022),b*.85); coat1*=1.-b*.9; rough1=mix(rough1,.9,b); }
   diffuseColor.rgb=c;`;
 
 /** Lacquer that knows what it paints, and shows hits, the shield and burns. */
@@ -217,7 +217,7 @@ function lacquer(style: number, main: string, light: string, dark: string, bot: 
     after('emissivemap_fragment', `float rim1=1.-abs(dot(normal,normalize(vViewPosition))), hit1=uStyle<0.?emissive.r:uFx.x;
       totalEmissiveRadiance=(uStyle<0.?vec3(0.):diffuseColor.rgb*emissive*2.)+hit1*(diffuseColor.rgb*.9+vec3(1.,.55,.28)*(.06+.8*rim1*rim1))
         +uFx.y*vec3(.12,.6,1.)*(.015+1.1*rim1*rim1*rim1+.22*smoothstep(.93,1.,sin(vP.z*.3-uTime*8.)))
-        +vec3(1.6,.34,.04)*smoothstep(.62,.8,uFx.z)*smoothstep(.12,.4,burn)*smoothstep(.75,.4,burn)*(.6+.4*sin(uTime*11.+vP.x*1.3+vP.z));`);
+        +vec3(.9,.2,.03)*smoothstep(.7,.9,uFx.z)*smoothstep(.12,.4,burn)*smoothstep(.75,.4,burn)*(.6+.4*sin(uTime*11.+vP.x*1.3+vP.z));`);
     // A soft shoulder: strong light gives a gentle gleam instead of a white blot.
     s.fragmentShader = s.fragmentShader.replace('#include <opaque_fragment>', `float lum1=dot(outgoingLight,vec3(.2126,.7152,.0722)), over1=max(0.,lum1-.72);
       outgoingLight*=(min(lum1,.72)+over1/(1.+over1*1.15))/max(lum1,.0001);\n#include <opaque_fragment>`);
