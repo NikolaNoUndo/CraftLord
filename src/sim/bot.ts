@@ -19,13 +19,15 @@ export class Bot {
   private cool = false;
   private dodge = false;
   private trick = false;
+  private tailed = 0; //  how long a person has been right behind
+  private ready = 0; //   how long the guns have been on target
 
   constructor(private sim: Sim, private me: Plane, private skill: number, private crew: Bot[] = []) {}
 
   think(dt: number) {
     const { sim, me, skill } = this, i = me.input;
     if (!me.alive) { this.target = -1; this.lastHp = MAX_HP; this.panic = 0; return; }
-    if (me.hp < this.lastHp && this.panic <= 0 && sim.rng() < 0.35 + skill * 0.3) {
+    if (me.hp < this.lastHp && this.panic <= 0 && this.tailed <= 0 && sim.rng() < 0.35 + skill * 0.3) {
       this.panic = 0.35 + sim.rng() * 0.4;
       this.side = sim.rng() < 0.5 ? -1 : 1;
       this.dodge = sim.rng() < skill * 0.8;
@@ -58,6 +60,18 @@ export class Bot {
       const a = angleTo(me, c), useful = c.kind === 'heal' ? me.hp < 55 : me.weapon === 'gun';
       if (useful && Math.hypot(c.x - me.x, c.y - me.y) < 230 && Math.abs(wrap(a - me.h)) < 0.9) aim = a;
     }
+    // Somebody hangs on the tail: swing left and right so that it can be read and
+    // followed, and after a while try to break away with a real trick.
+    const hunter = sim.planes.find((p) => p.lock === me.id && p.hold > 0.5 && Math.hypot(p.x - me.x, p.y - me.y) < 230);
+    this.tailed = hunter ? this.tailed + dt : 0;
+    if (hunter && this.panic <= 0) {
+      const beat = 1.5 + (1 - skill) * 0.7;
+      aim = me.h + Math.sign(Math.sin((sim.left * Math.PI) / beat + me.id)) * (0.12 + skill * 0.3);
+      if (this.tailed > 3.6 - skill * 1.6 + (me.id % 3) * 0.4) {
+        this.tailed = 0; this.panic = 0.5 + sim.rng() * 0.3; this.side = sim.rng() < 0.5 ? -1 : 1;
+        this.dodge = sim.rng() < 0.35 + skill * 0.3; this.trick = !this.dodge && me.boostWait <= 0;
+      }
+    }
     if (this.panic > 0) aim = me.h + 1.3 * this.side;
     else if (dist < 42) aim += 1.2;
     // Two equal planes can circle forever: fly out straight, then come back.
@@ -71,23 +85,25 @@ export class Bot {
     else i.drift = !me.tired && me.stamina > 0.5 && this.trick && this.extend <= 0 && this.panic <= 0 && size > 1.2 && dist < 420;
     // Bots never use quite full throttle, so W always lets you catch one.
     i.thrust = dist > 420 ? 0.8 : size > 0.5 ? -0.3 - skill * 0.7 : dist < 90 ? -0.6 : 0.6;
-    i.boost = (dist > 430 && dist < 1e8 && size < 0.5) || (this.panic > 0.6 && this.trick);
+    i.boost = (dist > 430 && dist < 1e8 && size < 0.5) || (this.panic > 0.4 && this.trick);
     if (me.hot || me.heat > 0.9) this.cool = true;
     if (me.heat < 0.25) this.cool = false;
-    i.fire = !this.cool && this.panic <= 0 && this.extend <= 0 && dist < tune.bulletSpeed * tune.bulletLife + 15
+    // They need a moment to settle on a target.
+    this.ready = size < 0.05 + 13 / dist ? this.ready + dt : 0;
+    i.fire = !this.cool && (t?.bot || this.ready > 0.3 - skill * 0.2) && this.panic <= 0 && this.extend <= 0 && dist < tune.bulletSpeed * tune.bulletLife + 15
       && size < 0.05 + 13 / dist && !!t && t.shield <= 0
       // Against people bots shoot in bursts, which leaves time to dodge.
-      && (t.bot || (sim.left + me.id * 0.7) % 1.9 < 0.9 + skill * 0.5);
+      && (t.bot || (sim.left + me.id * 0.7) % 2.2 < 0.7 + skill * 0.6);
   }
 
-  /** Closest and most in front wins. One or two bots always hunt each human. */
+  /** Closest and most in front wins. One bot likes to hunt each human. */
   private pick(): number {
     let best = -1, score = 1e9;
     for (const p of this.sim.planes) {
       if (p === this.me || !p.alive) continue;
       let s = Math.hypot(p.x - this.me.x, p.y - this.me.y) * (0.7 + this.sim.rng() * 0.6);
       s *= 1 + 0.4 * Math.abs(wrap(angleTo(this.me, p) - this.me.h));
-      if (!p.bot) s *= this.crew.filter((b) => b !== this && b.target === p.id).length < 2 ? 0.45 : 2.2;
+      if (!p.bot) s *= this.crew.filter((b) => b !== this && b.target === p.id).length < 1 ? 0.6 : 2.2;
       if (s < score) { score = s; best = p.id; }
     }
     return best;

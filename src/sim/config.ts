@@ -28,6 +28,7 @@ export const DEFAULTS = {
   bulletLife: 0.31, //   short range: you have to get close
   damage: 8,  //        up close; half of that at the end of the range
   assist: 0.45, //      how much bullets bend towards a target, rad/s
+  follow: 0.6, //       how much of a target's movement the plane follows by itself, 0..1
 };
 
 export type Tune = typeof DEFAULTS;
@@ -40,6 +41,8 @@ export const HIT_RADIUS = 12;
 export const PICK_RADIUS = 24;
 export const MATCH_TIME = 180;
 export const COOL_TIME = 1.1; // hot guns to cold, s
+/** Holding on to a plane in front of you. It can shake you off with a roll, or run with boost and drift. */
+export const CHASE = { reach: 270, cone: 0.55, lose: 0.95, grab: 0.3, shaken: 0.7, pull: 1.3, calm: 0.35, gap: 115 };
 export const POINTS = { kill: 100, assist: 40, zep: 300 };
 /** Each kill without being shot down raises the value of the next one. */
 export const worth = (run: number) => Math.min(3, 1 + run * 0.25);

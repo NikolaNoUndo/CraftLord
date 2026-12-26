@@ -1,7 +1,7 @@
 // The game rules. No graphics, no browser: the same file can later run on a
 // server for multiplayer. A plane only ever receives an Input, so a player at
 // the keyboard, a bot and a friend over the network are all handled the same.
-import { COOL_TIME, HIT_RADIUS, LOW_HP, MATCH_TIME, MAX_HP, PERFECT, PICK_RADIUS, POINTS, RAM_DAMAGE, RESPAWN, ROCKET_DAMAGE, ROLL, SHIELD, STEP, WEAPON_TIME, WORLD, ZEP, tune, worth } from './config';
+import { CHASE, COOL_TIME, HIT_RADIUS, LOW_HP, MATCH_TIME, MAX_HP, PERFECT, PICK_RADIUS, POINTS, RAM_DAMAGE, RESPAWN, ROCKET_DAMAGE, ROLL, SHIELD, STEP, WEAPON_TIME, WORLD, ZEP, tune, worth } from './config';
 import { makeRng } from './rng';
 
 export interface Input {
@@ -38,6 +38,9 @@ export interface Plane {
   drifting: boolean;
   driftTime: number;
   stamina: number; //        drift bar, 0..1
+  lock: number; //           the plane this one hangs on to, -1 = none
+  hold: number; //           how firmly, 0..1
+  lockWait: number; //       shaken off: seconds until it can grab again
   tired: boolean; //         bar ran dry: no drift until it is half full again
   heat: number; //           guns, 0..1
   hot: boolean; //           overheated: no fire until cold
@@ -87,6 +90,7 @@ export type GameEvent =
   | { type: 'zepIn' }
   | { type: 'zepHit'; by: number; x: number; y: number; amount: number }
   | { type: 'zepDown'; by: number; x: number; y: number }
+  | { type: 'shaken'; id: number; by: number }
   | { type: 'end' };
 
 export const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
@@ -125,7 +129,7 @@ export class Sim {
       x: 0, y: 0, vx: 0, vy: 0, h: 0, spin: 0, px: 0, py: 0, ph: 0,
       hp: MAX_HP, alive: false, respawn: 0, shield: 0,
       boostLeft: 0, boostWait: 0, fireWait: 0, gun: 1,
-      drifting: false, driftTime: 0, stamina: 1, tired: false, heat: 0, hot: false, kick: 0, slip: 0, weapon: 'gun', weaponLeft: 0,
+      lock: -1, hold: 0, lockWait: 0, drifting: false, driftTime: 0, stamina: 1, tired: false, heat: 0, hot: false, kick: 0, slip: 0, weapon: 'gun', weaponLeft: 0,
       score: 0, kills: 0, deaths: 0, dealt: 0, hurtBy: {}, ramWait: 0, streak: 0, run: 0, roll: 0, rollWait: 0, rollDir: 1, dodged: false, lastKill: -99, input: idle(),
     };
     this.planes.push(p);
@@ -151,6 +155,7 @@ export class Sim {
     p.vy = -Math.cos(p.h) * tune.cruise;
     p.px = p.x; p.py = p.y; p.ph = p.h;
     p.spin = p.slip = p.boostLeft = p.boostWait = p.fireWait = p.driftTime = p.kick = p.weaponLeft = 0;
+    p.lock = -1; p.hold = p.lockWait = 0;
     p.stamina = 1; p.heat = 0; p.tired = p.hot = false; p.hurtBy = {}; p.ramWait = p.run = p.roll = p.rollWait = 0;
     p.weapon = 'gun';
     p.hp = MAX_HP; p.alive = true; p.shield = SHIELD; p.drifting = false;
@@ -176,6 +181,32 @@ export class Sim {
     this.movePickups();
   }
 
+  /**
+   * Keys are only up or down, so nobody could keep a turning plane in front by hand.
+   * People get help with that: the plane grabs whoever is close ahead and goes along
+   * with most of their movement. Aiming stays with the player, and the one in front
+   * can shake the hunter off. Bots steer smoothly anyway and get none of this.
+   */
+  private grab(p: Plane) {
+    p.lockWait = Math.max(0, p.lockWait - STEP);
+    if (p.bot) return;
+    const seen = (t: Plane, reach: number, cone: number) => t !== p && t.alive && t.shield <= 0 && Math.hypot(t.x - p.x, t.y - p.y) < reach && Math.abs(wrap(angleTo(p, t) - p.h)) < cone;
+    if (p.lock >= 0 && !seen(this.planes[p.lock], CHASE.reach * 1.25, CHASE.lose + clamp(1 - Math.hypot(this.planes[p.lock].x - p.x, this.planes[p.lock].y - p.y) / 110, 0, 1) * 1.1)) { p.lock = -1; p.hold = 0; }
+    if (p.lock < 0 && p.lockWait <= 0) {
+      let best = 1e9;
+      for (const t of this.planes) if (seen(t, CHASE.reach, CHASE.cone)) { const s = Math.hypot(t.x - p.x, t.y - p.y) * (1 + 2 * Math.abs(wrap(angleTo(p, t) - p.h))); if (s < best) { best = s; p.lock = t.id; } }
+    }
+    if (p.lock < 0) return;
+    // Steering away means: not this one.
+    const off = wrap(angleTo(p, this.planes[p.lock]) - p.h), away = p.input.turn * off < 0 && Math.abs(off) > 0.22;
+    p.hold = clamp(p.hold + (away ? -STEP / 0.25 : STEP / CHASE.grab), 0, 1);
+    if (away && p.hold <= 0) { p.lock = -1; p.lockWait = 0.35; }
+  }
+  /** A roll throws off everybody on your tail for a moment. (Boost and drift do it by distance and angle.) */
+  private shake(p: Plane) {
+    for (const h of this.planes) if (h.lock === p.id) { h.lock = -1; h.hold = 0; h.lockWait = CHASE.shaken; this.events.push({ type: 'shaken', id: h.id, by: p.id }); }
+  }
+
   private fly(p: Plane) {
     const i = p.input;
     p.px = p.x; p.py = p.y; p.ph = p.h;
@@ -195,6 +226,7 @@ export class Sim {
       p.roll = ROLL.time; p.rollWait = ROLL.wait; p.dodged = false;
       p.rollDir = i.turn < 0 ? -1 : 1;
       this.events.push({ type: 'roll', id: p.id });
+      this.shake(p);
     }
 
     // Boost: one fixed burst, then a wait before the next one.
@@ -221,7 +253,9 @@ export class Sim {
     p.drifting = i.drift && !p.tired && out <= 0;
     p.stamina = clamp(p.stamina + (p.drifting ? -STEP / tune.driftMax : i.drift ? 0 : STEP / tune.driftFill), 0, 1);
 
-    let want: number, path = 0;
+    this.grab(p);
+    const prey = p.lock >= 0 && p.hold > 0 ? this.planes[p.lock] : undefined, hold = p.hold * Math.min(1, tune.follow * 2);
+    let want: number, path = 0, pace = 0;
     if (p.drifting) {
       // Drift: the nose whips round towards driftAngle while the plane keeps its
       // speed and sweeps along an arc. This is the quick way to turn around.
@@ -245,6 +279,16 @@ export class Sim {
       }
       // Slow planes turn much tighter: braking for a corner is worth learning.
       want = turn * tune.turnRate * (1.5 - 0.5 * Math.min(2, speed / tune.cruise));
+      if (prey) {
+        // The spot to shoot at, and how fast it moves across the view.
+        const dx = prey.x - p.x, dy = prey.y - p.y, d = Math.max(45, Math.hypot(dx, dy)), t = d / (tune.bulletSpeed + speed * 0.5);
+        const off = wrap(angleTo(p, { x: prey.x + prey.vx * t, y: prey.y + prey.vy * t }) - p.h), most = tune.turnRate * 1.35;
+        const drift = clamp((dx * (prey.vy - p.vy) - dy * (prey.vx - p.vx)) / (d * d), -1.9, 1.9);
+        const near = clamp(1 - Math.abs(off) / 0.3, 0, 1);
+        want = clamp(want * (1 - CHASE.calm * near * hold) + (drift * tune.follow + clamp(off, -0.4, 0.4) * CHASE.pull * (turn * off < 0 ? 0 : 1)) * hold, -most, most);
+        // Hands off the throttle: keep a good distance behind it.
+        if (!i.thrust) pace = hold * (clamp(Math.hypot(prey.vx, prey.vy) + (d - CHASE.gap) * 1.1, tune.slow, tune.fast) - tune.cruise);
+      }
     }
     // Past the edge of the map the wind turns you back towards the middle.
     if (out > 0) {
@@ -259,7 +303,7 @@ export class Sim {
     dir += p.drifting ? path * STEP : slip * (1 - Math.exp(-tune.grip * (p.kick > 0 ? 1.7 : 1) * STEP));
     const target = p.boostLeft > 0 ? tune.boostSpeed
       : i.thrust > 0 ? tune.cruise + (tune.fast - tune.cruise) * i.thrust
-      : tune.cruise + (tune.cruise - tune.slow) * i.thrust;
+      : tune.cruise + (tune.cruise - tune.slow) * i.thrust + pace;
     const push = p.boostLeft > 0 ? tune.accel * 4 : p.drifting ? tune.accel * 0.35 : tune.accel;
     const v = toward(speed, target * (p.drifting ? 0.9 : 1) * (p.hp < LOW_HP ? 0.88 : 1), push);
     p.vx = Math.sin(dir) * v;
