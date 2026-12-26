@@ -139,7 +139,7 @@ const PAINT_HEAD = /* glsl */ `
     // Ribs under tight cloth, ailerons, seams.
     float rib=1.-smoothstep(.12,.5,w.x), a=p.x/2.05;
     slope=cos(a*6.2832)*.075*rib*step(1.,t); col*=1.-.07*smoothstep(.86,1.,tri(a+.5))*rib;
-    float ail=band(t,2.2,s*.52,wx); col*=1.-.55*max(hair(q-c*.24,.07,wz)*ail,max(hair(t-2.2,.07,wx),hair(t-s*.52,.07,wx))*step(c*.24,q));
+    float ail=band(t,2.2,s*.28,wx); col*=1.-.55*max(hair(q-c*.24,.07,wz)*ail,max(hair(t-2.2,.07,wx),hair(t-s*.28,.07,wx))*step(c*.24,q));
     return col;
   }`;
 const PAINT = /* glsl */ `
@@ -320,8 +320,8 @@ const SEAT = [-0.7, 0.8];
 /** One shape for all planes; only the paint differs. */
 function planeShape() {
   const STEEL = '#c9ced8', IRON = '#4a4d57', RUBBER = '#22232a', HIDE = '#5b3524', yUp = (x: number) => UP.y + Math.abs(x) * UP.rise, yLow = (x: number) => LOW.y + Math.abs(x) * LOW.rise;
-  const hull = smoothRows([[-6.4, 3.7, 3.7, 1], [-3, 4.1, 4.05, 1], [1, 3.95, 4, 1.05], [5, 3.3, 3.55, 1.2], [9, 2.25, 2.7, 1.5], [13, 1.15, 1.7, 1.95], [15.7, 0.34, 0.7, 2.3], [16.2, 0.02, 0.04, 2.35]], 28);
-  const body = loft(hull.map(([z, rx, ry, y]) => Array.from({ length: 36 }, (_, j) => { const a = (j / 36) * 6.28318, e = (v: number) => Math.sign(v) * Math.abs(v) ** 0.88; return [e(Math.cos(a)) * rx, y + e(Math.sin(a)) * ry, z] as const; })));
+  const hull = smoothRows([[-6.4, 3.7, 3.7, 1], [-3, 4.1, 4.05, 1], [1, 3.95, 4, 1.05], [5, 3.3, 3.55, 1.2], [9, 2.25, 2.7, 1.5], [13, 1.15, 1.7, 1.95], [15.7, 0.34, 0.7, 2.3], [16.2, 0.02, 0.04, 2.35]], 24);
+  const body = loft(hull.map(([z, rx, ry, y]) => Array.from({ length: 32 }, (_, j) => { const a = (j / 32) * 6.28318, e = (v: number) => Math.sign(v) * Math.abs(v) ** 0.88; return [e(Math.cos(a)) * rx, y + e(Math.sin(a)) * ry, z] as const; })));
   const fin = loft(smoothRows([[1.6, 9, 15.4, 1], [3.4, 9.9, 16.2, 0.95], [5.4, 11.1, 16.9, 0.85], [7.2, 12.2, 17, 0.7], [8.4, 13.2, 16.7, 0.45], [8.95, 14.3, 15.9, 0.12], [9, 15, 15.2, 0.02]], 16).map(([y, a, b, t]) => section(a, b, Math.max(0.02, t)).map(([z, x]) => [x - 0.12 * t, y, z] as const)));
   const cowl = lathe([[3.95, 4.2], [4.4, 5], [4.62, 7], [4.5, 9.1], [4.1, 10], [3.6, 10], [3.36, 9.2], [3.3, 7]], 44).rotateX(-Math.PI / 2);
   const pot = new THREE.LatheGeometry([[0.62, -1.3], [0.62, -0.9], [0.92, -0.8], [0.66, -0.6], [0.92, -0.4], [0.66, -0.2], [0.92, 0], [0.66, 0.2], [0.88, 0.4], [0.6, 0.7], [0.45, 1.15], [0.01, 1.2]].map(([r, y]) => new THREE.Vector2(r, y)), 10);
@@ -343,12 +343,12 @@ function planeShape() {
       rod([s * 0.5, 7.4, 13.6], [s * 5.4, TAIL.y + 0.3, 12.8], 0.07, K.metal, STEEL, 5),
       // Undercarriage.
       rod([s * 2.3, -2.3, -6.8], [s * 4.3, -5.2, -5.2], 0.28, K.light, '#fff', 8, 1.8), rod([s * 2.3, -2.4, -2.6], [s * 4.3, -5.2, -4.8], 0.28, K.light, '#fff', 8, 1.8),
-      bit(new THREE.TorusGeometry(1.35, 0.62, 12, 24), K.matte, RUBBER, [s * 4.7, -5.9, -5], [0, 1.57, 0]), bit(cyl(0.95, 0.95, 0.7, 16), K.metal, STEEL, [s * 4.7, -5.9, -5], [0, 0, 1.57]),
+      bit(new THREE.TorusGeometry(1.35, 0.62, 10, 20), K.matte, RUBBER, [s * 4.7, -5.9, -5], [0, 1.57, 0]), bit(cyl(0.95, 0.95, 0.7, 16), K.metal, STEEL, [s * 4.7, -5.9, -5], [0, 0, 1.57]),
       bit(lathe([[0.01, -3.7], [0.5, -2.4], [1.02, -0.4], [1.12, 0.9], [0.75, 2], [0.01, 2.5]], 20).rotateX(-Math.PI / 2), K.spat, '#fff', [s * 4.7, -5.1, -4.9], [0.1, 0, 0], [1, 1.35, 1]),
     ]),
     rod([-4.4, -5.8, -5], [4.4, -5.8, -5], 0.22, K.metal, IRON, 8), rod([0, 1.4, 13.6], [0, 0.3, 14.7], 0.22, K.metal, IRON, 8), bit(orb(0.62, 12), K.matte, RUBBER, [0, 0.1, 14.8], [0, 0, 0], [0.6, 1, 1]),
     // Cockpit: dark well, leather rim, windshield frame, head rest.
-    bit(orb(2.4, 20), K.matte, '#120f16', [0, 4.3, 4.7], [0.06, 0, 0], [1, 0.42, 1.3]), bit(new THREE.TorusGeometry(2.45, 0.42, 10, 32), K.matte, HIDE, [0, 4.68, 4.7], [1.64, 0, 0], [1, 1.28, 1]),
+    bit(orb(2.4, 20), K.matte, '#120f16', [0, 4.3, 4.7], [0.06, 0, 0], [1, 0.42, 1.3]), bit(new THREE.TorusGeometry(2.45, 0.42, 8, 26), K.matte, HIDE, [0, 4.68, 4.7], [1.64, 0, 0], [1, 1.28, 1]),
     bit(orb(1, 18), K.body, '#fff', [0, 4.2, 9.6], [-0.09, 0, 0], [1.35, 1.35, 3.7]),
     bit(new THREE.TorusGeometry(2.3, 0.14, 8, 22, Math.PI), K.metal, STEEL, [0, 4.7, 0.9], [0.35, 0, 0], [1, 1.05, 1]),
     // The pilot, a little robot in a leather jacket. It sits low, so the face on the wing stays in view.
