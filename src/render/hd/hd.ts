@@ -48,7 +48,6 @@ export class HdView extends View {
   private crates = new Map<number, THREE.Group>();
   private crateMats = {} as Record<PickupKind, THREE.Material>;
   private crateGeo = crateBox();
-  private balloonGeo = balloon();
   private cloth = dress(new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: 0.5, clearcoat: 0.4 }), { key: 'cloth', clouds: false });
   private zep = airship();
   private zepFlash = 0;
@@ -313,8 +312,7 @@ export class HdView extends View {
       m.tilt.rotation.set(v.pitch + Math.sin(time * 1.7 + p.id * 2) * 0.02, 0, -v.bank - v.roll + Math.sin(time * 1.3 + p.id) * 0.03);
       m.prop.rotation.z = time * 23;
       wave(m.scarf, time + p.id, -v.bank);
-      const shield = p.shield > 0 ? 0.25 + 0.2 * Math.sin(time * 16) : 0;
-      m.paint.emissive.setRGB(v.flash * 1.6 + shield * 0.4, v.flash * 1.5 + shield * 0.75, v.flash * 1.4 + shield);
+      m.mood(v.flash, p.shield > 0 ? 0.8 + 0.2 * Math.sin(time * 12) : 0, p.hp);
       m.lamps.color.setScalar(Math.sin(time * 5 + p.id) > 0.2 ? 1 : 0.45);
       this.drawRibbon(m.trail, v);
     }
@@ -323,7 +321,7 @@ export class HdView extends View {
     this.zep.root.position.set(z.px + (z.x - z.px) * alpha, this.alt + 2 + Math.sin(time * 0.8) * 2, z.py + (z.y - z.py) * alpha);
     this.zep.root.rotation.set(Math.sin(time * 0.6) * 0.02, -z.h, Math.sin(time * 0.5) * 0.03);
     this.zepFlash = Math.max(0, this.zepFlash - dt * 7);
-    this.zep.paint.emissive.setScalar(this.zepFlash * 0.5);
+    this.zep.paint.emissive.setScalar(this.zepFlash); this.zep.worn(z.hp);
     for (const p of this.zep.props) p.rotation.z = time * 15;
 
     const live = new Set(sim.pickups.map((c) => c.id));
@@ -332,7 +330,7 @@ export class HdView extends View {
       let g = this.crates.get(c.id);
       if (!g) {
         g = new THREE.Group();
-        const box = new THREE.Mesh(this.crateGeo, this.crateMats[c.kind]), top = new THREE.Mesh(this.balloonGeo, this.cloth);
+        const box = new THREE.Mesh(this.crateGeo, this.crateMats[c.kind]), top = new THREE.Mesh(balloon(c.kind), this.cloth);
         box.castShadow = top.castShadow = true;
         g.add(box, top); this.crates.set(c.id, g); this.scene.add(g);
       }
