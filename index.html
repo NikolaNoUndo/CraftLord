@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="sr-Latn">
+<head>
+<meta charset="utf-8">
+<title>CraftLord</title>
+<meta name="claude:search" content="Playable prototype of CraftLord, a pixel art airplane dogfight game. The player flies a biplane over a floating countryside map with WASD, drifts, boosts and shoots at five bots, seen by a tilted camera. A side panel changes the flight physics live. In Serbian.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+</head>
+<body>
+<div id="stage"><canvas id="world"></canvas><canvas id="hud"></canvas></div>
+<div id="title">
+  <h1>CraftLord</h1>
+  <div class="dock">
+    <button id="go">Poleti</button>
+    <ul class="keys">
+      <li><b>A D</b>skretanje</li>
+      <li><b>W S</b>brže, sporije</li>
+      <li><b>SHIFT</b>drift (ili desni klik)</li>
+      <li><b>SPACE</b>boost</li>
+      <li><b>E</b>pucanje (ili levi klik)</li>
+      <li><b>C</b>kamera</li>
+      <li><b>P</b>pauza</li>
+      <li><b>M</b>zvuk</li>
+    </ul>
+  </div>
+</div>
+<button id="open">T: fizika</button>
+<aside id="panel" aria-label="Podešavanje fizike" hidden>
+  <header><h2>Fizika leta</h2><button id="close">Zatvori</button></header>
+  <div id="rows"></div>
+  <div class="actions"><button id="copy">Kopiraj</button><button id="reset">Vrati početno</button></div>
+  <p id="note" role="status"></p>
+</aside>
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>
