@@ -67,6 +67,7 @@ export class Sound {
   }
   jam() { this.hiss(0.5, 5200, 0.5); this.tone('square', 210, 70, 0.25, 0.4); }
   pick() { this.tone('square', 440, 880, 0.1, 0.4); this.tone('triangle', 660, 1760, 0.22, 0.6); }
+  roll() { this.hiss(0.3, 4200, 0.6); }
   kick() { this.hiss(0.25, 3200, 0.5); this.tone('sawtooth', 160, 420, 0.18, 0.25); }
   rocket(vol: number) { this.hiss(0.35, 1500, 0.9 * vol); }
   fanfare() { this.tone('square', 330, 660, 0.5, 0.4); this.tone('triangle', 495, 990, 0.7, 0.6); }

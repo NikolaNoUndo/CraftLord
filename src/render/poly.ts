@@ -4,13 +4,13 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { WORLD, ZEP } from '../sim/config';
 import { PICKUPS, type PickupKind, type Plane, type Sim } from '../sim/sim';
-import { type GameMap, LAND } from './map';
+import type { GameMap } from './map';
 import { noise } from './px';
 import { pixelTexture } from './scene';
 import { crateFace, face } from './sprites';
 import { MAXP, View } from './view';
 
-const SKY = '#ffc6a0';
+const SKY = '#c9dfe8';
 const PAINT = [
   { main: '#ef5a3c', light: '#ffb257', dark: '#a8324a' }, { main: '#3f8fd9', light: '#9be0f2', dark: '#2b4c94' },
   { main: '#8b5fd0', light: '#e0a6f0', dark: '#51368c' }, { main: '#22a58b', light: '#b9ec8c', dark: '#17646b' },
@@ -46,7 +46,7 @@ function roof(w: number, h: number, d: number) {
 }
 
 function propModels(): Record<string, THREE.BufferGeometry> {
-  const tree = (c1: string, c2: string) => model(part(rod(1.2, 1.8, 7, 4), '#8a5648', [0, 3, 0]), part(ball(7.5), c1, [0, 12, 0], [0.3, 0.5, 0], [1, 1.1, 1]), part(ball(4.6), c2, [2.5, 18, 1], [0.8, 0, 0.4]));
+  const tree = (c1: string, c2: string) => model(part(rod(1.2, 1.8, 7, 4), '#8a5648', [0, 3, 0]), part(ball(7.6), c1, [0, 11, 0], [0.3, 0.5, 0], [1.05, 1, 1.05]), part(ball(5.6), c2, [-1.5, 16.5, -1], [0.8, 0.3, 0.4]));
   const pine = (c1: string, c2: string) => model(part(rod(1.2, 1.6, 6, 4), '#6d4650', [0, 2, 0]), part(rod(0, 8, 13, 5), c1, [0, 10, 0]), part(rod(0, 6, 11, 5), c2, [0, 18, 0], [0, 0.6, 0]));
   const house = (wall: string, top: string, tall: number) => model(
     part(box(17, tall, 13), wall, [0, tall / 2, 0]), part(roof(20, 8, 16), top, [0, tall, 0]),
@@ -55,11 +55,11 @@ function propModels(): Record<string, THREE.BufferGeometry> {
   const tower = (x: number, z: number, h: number) => [part(rod(6, 7, h, 6), '#d9b9a6', [x, h / 2, z]), part(rod(7.4, 6.4, 3, 6), '#b98f88', [x, h, z]), part(rod(0, 7, 11, 6), '#d2484c', [x, h + 6.5, z]), part(box(2, 4, 0.8), '#ffe08a', [x, h * 0.65, z + 6.2])];
   const ruin = (a: number) => model(part(box(4, 15, 4), '#cdb3a4', [-10, 7, 0]), part(box(4, 9, 4), '#b3938c', [-4, 4, a]), part(box(10, 6, 3), '#cdb3a4', [7, 3, -2]), part(box(4, 18, 4), '#b3938c', [12, 9, 4]), part(ball(3), '#a3817f', [2, 1, 7]));
   return {
-    tree0: tree('#2f8a6e', '#4caa78'), tree1: tree('#4f9e4e', '#83c25a'), tree2: tree('#2c7a78', '#46a08c'),
-    rust: tree('#e0673a', '#f5a04c'),
-    pine0: pine('#24655f', '#33857a'), pine1: pine('#2c5470', '#3f7a92'),
-    bush: model(part(ball(4.5), '#58a85a', [0, 2.5, 0], [0.4, 0, 0], [1.2, 0.9, 1]), part(ball(2.8), '#93cc62', [3, 3, 1.5])),
-    rock: model(part(ball(5), '#b79a96', [0, 2, 0], [0.5, 0.2, 0], [1.2, 0.9, 1]), part(ball(3), '#d9beb0', [4, 1.5, 2])),
+    tree0: tree('#3f6f49', '#588a55'), tree1: tree('#527f46', '#76a057'), tree2: tree('#3a6b5b', '#4f8770'),
+    rust: tree('#8f6147', '#b98a58'),
+    pine0: pine('#2f5a49', '#3f7159'), pine1: pine('#34604f', '#4b7d5f'),
+    bush: model(part(ball(4.5), '#5a8a4c', [0, 2.5, 0], [0.4, 0, 0], [1.2, 0.9, 1]), part(ball(2.8), '#86a95c', [3, 3, 1.5])),
+    rock: model(part(ball(5), '#9a9c94', [0, 2, 0], [0.5, 0.2, 0], [1.2, 0.9, 1]), part(ball(3), '#b9bab0', [4, 1.5, 2])),
     house0: house('#fff0d6', '#d9563f', 9), house1: house('#f7d9b8', '#e8894a', 8),
     house2: house('#e9e6e4', '#4d5a7c', 10), house3: house('#fff0d6', '#5f7396', 8),
     house4: house('#f7d9b8', '#8f4a78', 9), house5: house('#e9e6e4', '#b0568c', 10),
@@ -81,7 +81,7 @@ export class PolyView extends View {
   protected rows = 380;
   protected alt = 270; // high above the hills and treetops
   camera = new THREE.PerspectiveCamera(52, 1, 8, 2600);
-  private sun = new THREE.DirectionalLight('#ffeccc', 1.75);
+  private sun = new THREE.DirectionalLight('#fff1d6', 1.6);
   private crafts: Craft[] = [];
   private bullets: THREE.InstancedMesh;
   private chunks: THREE.InstancedMesh;
@@ -97,7 +97,7 @@ export class PolyView extends View {
     gl.shadowMap.type = THREE.BasicShadowMap; // hard edges fit the style
     this.scene.background = new THREE.Color(SKY);
     this.scene.fog = new THREE.Fog(SKY, 700, 1700);
-    this.scene.add(new THREE.HemisphereLight('#ffe9dc', '#7d6cb0', 1.6), this.sun, this.sun.target);
+    this.scene.add(new THREE.HemisphereLight('#f4f8f6', '#7f8f8c', 1.75), this.sun, this.sun.target);
     this.sun.castShadow = true;
     this.sun.shadow.mapSize.set(2048, 2048);
     Object.assign(this.sun.shadow.camera, { left: -680, right: 680, top: 680, bottom: -680, near: 10, far: 1700 });
@@ -128,51 +128,20 @@ export class PolyView extends View {
   }
 
   // ---- world ---------------------------------------------------------------
+  /** Gentle hills wearing the same tiles as the 2D map. */
   private addGround(map: GameMap) {
-    const N = 140, S = WORLD / N, rnd = noise(21), pos: number[] = [], col: number[] = [], c = new THREE.Color();
-    const pal = {
-      grass: ['#86b957', '#94c45c', '#79ab52', '#a5cb63'], forest: ['#4f9459', '#5a9f5c'],
-      crop: ['#f6c24e', '#f0a94a', '#d7d860', '#f4d27a', '#c58fd0', '#ef8a5a'], path: ['#e8b98a', '#dca97c'], water: ['#3fa3c8', '#56b8d6', '#6cc9de'],
-    };
-    const spot = (i: number, j: number) => { // corners are nudged so triangles look cut by hand
-      const edge = i === 0 || j === 0 || i === N || j === N;
-      const x = i * S + (edge ? 0 : (rnd(i * 3.1, j * 3.7) - 0.5) * S * 0.7), y = j * S + (edge ? 0 : (rnd(i * 2.3 + 40, j * 2.9) - 0.5) * S * 0.7);
-      return [x, map.height(x, y), y];
-    };
-    const W4 = WORLD >> 2;
-    const tri = (a: number[], b: number[], d: number[]) => {
-      const x = (a[0] + b[0] + d[0]) / 3, y = (a[2] + b[2] + d[2]) / 3;
-      const q = Math.min(W4 - 1, y >> 2) * W4 + Math.min(W4 - 1, x >> 2), l = map.land[q], j = rnd(x * 1.7, y * 1.3);
-      const set = l === LAND.water ? pal.water : l === LAND.path ? pal.path : l === LAND.forest ? pal.forest : pal.grass;
-      c.set(l === LAND.crop ? pal.crop[(map.crop[q] * 5) % 6] : set[Math.floor(j * set.length * 0.999)]);
-      if (l === LAND.crop) c.multiplyScalar(0.94 + j * 0.08);
-      pos.push(...a, ...b, ...d);
-      for (let k = 0; k < 3; k++) col.push(c.r, c.g, c.b);
-    };
-    const grid = Array.from({ length: N + 1 }, (_, j) => Array.from({ length: N + 1 }, (_, i) => spot(i, j)));
-    for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
-      const a = grid[j][i], b = grid[j][i + 1], d = grid[j + 1][i], e = grid[j + 1][i + 1];
-      if ((i + j) % 2) { tri(a, d, b); tri(b, d, e); } else { tri(a, d, e); tri(a, e, b); }
-    }
-    // The underside: rings of rock that shrink towards a point.
-    const M = 40, ring = (k: number, depth: number, s: number) => Array.from({ length: M }, (_, i) => {
-      const side = Math.floor((i / M) * 4), t = ((i / M) * 4) % 1, h = WORLD / 2;
-      const p = [[-h + t * WORLD, -h], [h, -h + t * WORLD], [h - t * WORLD, h], [-h, h - t * WORLD]][side], w = k ? s * (0.85 + rnd(i * 1.7, k * 9) * 0.3) : 1;
-      return [WORLD / 2 + p[0] * w, k ? -depth * (0.8 + rnd(i * 2.1 + 9, k * 5) * 0.4) : 0, WORLD / 2 + p[1] * w];
-    });
-    const rings = [ring(0, 0, 1), ring(1, 45, 0.97), ring(2, 170, 0.8), ring(3, 330, 0.45), ring(4, 480, 0.05)], rock = ['#c98272', '#a8646a', '#8a5068', '#6e4262'];
-    for (let k = 0; k < 4; k++) for (let i = 0; i < M; i++) {
-      const a = rings[k][i], b = rings[k][(i + 1) % M], d = rings[k + 1][i], e = rings[k + 1][(i + 1) % M];
-      c.set(rock[k]);
-      pos.push(...a, ...b, ...d, ...b, ...e, ...d);
-      for (let q = 0; q < 6; q++) col.push(c.r, c.g, c.b);
-    }
+    const N = 120, S = WORLD / N, pos: number[] = [], uv: number[] = [], idx: number[] = [];
+    for (let j = 0; j <= N; j++) for (let i = 0; i <= N; i++) { pos.push(i * S, map.height(i * S, j * S), j * S); uv.push(i / N, 1 - j / N); }
+    for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { const a = j * (N + 1) + i, d = a + N + 1; idx.push(a, d, a + 1, a + 1, d, d + 1); }
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    g.setIndex(idx);
     g.computeVertexNormals();
-    const mat = flatMaterial();
-    mat.side = THREE.DoubleSide;
+    const tex = pixelTexture(map.canvas);
+    tex.minFilter = THREE.LinearMipmapLinearFilter; tex.generateMipmaps = true; tex.anisotropy = 8;
+    const mat = new THREE.MeshLambertMaterial({ map: tex });
+    mat.color.setRGB(1.28, 1.28, 1.2);
     const ground = new THREE.Mesh(g, mat);
     ground.receiveShadow = true;
     this.scene.add(ground);
@@ -205,7 +174,7 @@ export class PolyView extends View {
         q.setFromAxisAngle(up, fixed ? 0 : r * 6.283);
         m.compose(new THREE.Vector3(p.x, map.height(p.x, p.y) - 0.5, p.y), q, new THREE.Vector3(p.s, p.s * (0.9 + r * 0.25), p.s));
         mesh.setMatrixAt(i, m);
-        mesh.setColorAt(i, tint.setScalar(fixed ? 1 : 0.9 + r * 0.16));
+        mesh.setColorAt(i, tint.setScalar(fixed ? 1 : 0.94 + r * 0.12));
       });
       mesh.castShadow = true;
       mesh.receiveShadow = !/tree|pine|rust|bush/.test(kind);
@@ -214,32 +183,41 @@ export class PolyView extends View {
     }
   }
 
+  /** Soft clouds: the shading is painted on, so they stay light and calm. */
   private addClouds() {
-    const g = [0, 1, 2].map((k) => model(part(ball(17), '#fff4e6', [0, 0, 0], [k, 0.4, 0], [1.5, 0.62, 1]), part(ball(12), '#ffffff', [19, 2, 4], [0.5, k, 0], [1.2, 0.7, 1]), part(ball(11), '#ffe9d6', [-20, -2, -3], [0, 0.4, k], [1.3, 0.6, 1])));
-    const mat = flatMaterial();
-    mat.emissive.set('#140c14');
-    for (let k = 0; k < 34; k++) {
-      const m = new THREE.Mesh(g[k % 3], mat), far = k > 13;
-      const a = k * 2.4, d = WORLD * (0.75 + (k % 5) * 0.14);
-      // Some drift below the planes, the rest stand around the island.
-      if (far) m.position.set(WORLD / 2 + Math.cos(a) * d, -60 + ((k * 37) % 130), WORLD / 2 + Math.sin(a) * d);
-      else m.position.set(((k * 0.618) % 1) * WORLD, 120 + (k % 3) * 28, ((k + 0.5) / 14) * WORLD);
-      m.scale.setScalar(far ? 2.2 + (k % 3) : 0.62);
-      m.rotation.y = a;
+    const puff = (k: number) => {
+      const g = model(...[[0, 3, 0, 17], [18, 0, 3, 12], [-18, 0, -2, 12.5], [7, 1, 12, 11], [-6, 1, -12, 11]].map(([x, y, z, r], i) => part(ball(r, 1), '#ffffff', [x + ((k * 5 + i * 3) % 5) - 2, y, z], [k, i, 0], [1, 0.78, 1])));
+      const n = g.attributes.normal, c = g.attributes.color, low = new THREE.Color('#bccfda'), high = new THREE.Color('#fdfcf6'), t = new THREE.Color();
+      for (let i = 0; i < n.count; i++) { t.lerpColors(low, high, Math.min(1, Math.max(0, n.getY(i) * 0.62 + 0.48 - n.getX(i) * 0.12))); c.setXYZ(i, t.r, t.g, t.b); }
+      return g;
+    };
+    const g = [0, 1, 2].map(puff), mat = new THREE.MeshBasicMaterial({ vertexColors: true });
+    for (let k = 0; k < 12; k++) { // a few drift between the planes and the ground
+      const m = new THREE.Mesh(g[k % 3], mat);
+      m.position.set(((k * 0.618) % 1) * WORLD, 110 + (k % 3) * 26, ((k + 0.5) / 12) * WORLD);
+      m.scale.setScalar(0.7 + (k % 3) * 0.2);
+      m.rotation.y = k * 2.4;
       this.clouds.add(m);
     }
     this.scene.add(this.clouds);
-    // A closed bank of clouds round the edge of the island.
-    const spots: THREE.Matrix4[] = [], rnd = noise(61), per = 58;
-    for (let row = 0; row < 9; row++) for (let i = 0; i < per; i++) for (let side = 0; side < 4; side++) {
-      const t = (i + rnd(i * 1.9, side + row * 7)) / per, o = -14 + row * 62 + rnd(i * 2.3, side * 3 + row) * 34, u = -120 + t * (WORLD + 240);
-      const p = side === 0 ? [u, -o] : side === 1 ? [u, WORLD + o] : side === 2 ? [-o, u] : [WORLD + o, u], s = 1.25 + rnd(i * 0.9, side + 20) * 0.9 + row * 0.25;
-      spots.push(new THREE.Matrix4().compose(new THREE.Vector3(p[0], 4 + row * 15 + rnd(i * 3.1, side) * 12, p[1]), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), i * 1.7 + side), new THREE.Vector3(s, s, s)));
+    // A closed bank of clouds round the edge of the map, higher further out.
+    const rnd = noise(61), per = 24, up = new THREE.Vector3(0, 1, 0), lists: THREE.Matrix4[][] = [[], [], []];
+    for (let row = 0; row < 7; row++) for (let i = 0; i < per; i++) for (let side = 0; side < 4; side++) {
+      const t = (i + rnd(i * 1.9, side + row * 7)) / per, o = -6 + row * 74 + rnd(i * 2.3, side * 3 + row) * 40, u = -420 + t * (WORLD + 840);
+      const p = side === 0 ? [u, -o] : side === 1 ? [u, WORLD + o] : side === 2 ? [-o, u] : [WORLD + o, u], s = 1.9 + rnd(i * 0.9, side + 20) + row * 0.35;
+      lists[(i + row) % 3].push(new THREE.Matrix4().compose(new THREE.Vector3(p[0], row * 15 + rnd(i * 3.1, side) * 14, p[1]), new THREE.Quaternion().setFromAxisAngle(up, i * 1.7 + side), new THREE.Vector3(s, s, s)));
     }
-    const bank = new THREE.InstancedMesh(g[0], mat, spots.length);
-    spots.forEach((m, i) => bank.setMatrixAt(i, m));
-    bank.frustumCulled = false;
-    this.scene.add(bank);
+    lists.forEach((l, k) => {
+      const bank = new THREE.InstancedMesh(g[k], mat, l.length);
+      l.forEach((m, i) => bank.setMatrixAt(i, m));
+      bank.frustumCulled = false;
+      this.scene.add(bank);
+    });
+    // Below everything, so no gap ever shows the sky.
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(9000, 9000), new THREE.MeshBasicMaterial({ color: '#d3e0e5' }));
+    floor.rotation.x = -Math.PI / 2;
+    floor.position.set(WORLD / 2, -20, WORLD / 2);
+    this.scene.add(floor);
   }
 
   // ---- things that fly -----------------------------------------------------
@@ -315,6 +293,7 @@ export class PolyView extends View {
 
   // ---- drawing -------------------------------------------------------------
   draw(sim: Sim, me: Plane, alpha: number, dt: number, time: number) {
+    this.slide(0, 0);
     const ease = (r: number) => 1 - Math.exp(-r * dt);
     while (this.crafts.length < sim.planes.length) this.crafts.push(this.addCraft(this.crafts.length));
     this.follow(me, alpha, ease, 52, this.chase);
@@ -340,7 +319,7 @@ export class PolyView extends View {
       m.root.visible = p.alive;
       m.root.position.set(v.x, this.alt + v.bob, v.y);
       m.root.rotation.y = -v.h;
-      m.tilt.rotation.set(v.pitch, 0, -v.bank);
+      m.tilt.rotation.set(v.pitch, 0, -v.bank - v.roll);
       m.prop.rotation.z = time * 41;
       m.scarf.rotation.set(0.15 + Math.sin(time * 17 + p.id) * 0.12, Math.sin(time * 11 + p.id) * 0.25 - v.bank * 0.4, 0);
       const blink = p.shield > 0 && Math.floor(time * 9) % 2 === 0;

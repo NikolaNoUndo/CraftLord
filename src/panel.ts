@@ -5,10 +5,10 @@ const ROWS: [keyof Tune, string, number, number, number][] = [
   ['cruise', 'Brzina', 60, 350, 5],
   ['fast', 'Brzina na W', 80, 450, 5],
   ['slow', 'Brzina na S', 40, 250, 5],
-  ['accel', 'Ubrzanje', 0.5, 6, 0.1],
+  ['accel', 'Ubrzanje', 0.5, 12, 0.1],
   ['turnRate', 'Skretanje', 0.5, 4, 0.05],
-  ['turnResponse', 'Odziv skretanja', 0.5, 14, 0.5],
-  ['grip', 'Držanje pravca', 0.5, 14, 0.5],
+  ['turnResponse', 'Odziv skretanja', 1, 25, 0.5],
+  ['grip', 'Držanje pravca', 0.5, 20, 0.5],
   ['driftRadius', 'Veličina luka u driftu', 50, 500, 5],
   ['driftAngle', 'Ugao nosa u driftu', 30, 170, 5],
   ['driftSwing', 'Ulazak u drift', 1, 12, 0.2],
@@ -23,9 +23,9 @@ const ROWS: [keyof Tune, string, number, number, number][] = [
   ['damage', 'Šteta po metku', 2, 40, 1],
   ['bulletSpeed', 'Brzina metka', 300, 1200, 10],
   ['bulletLife', 'Domet metka', 0.15, 1.2, 0.01],
-  ['assist', 'Pomoć pri nišanjenju', 0, 6, 0.1],
+  ['assist', 'Pomoć pri nišanjenju', 0, 4, 0.05],
 ];
-const KEY = 'craftlord-tune-4';
+const KEY = 'craftlord-tune-5';
 
 export function setupPanel() {
   const panel = document.getElementById('panel')!, rows = document.getElementById('rows')!, note = document.getElementById('note')!;

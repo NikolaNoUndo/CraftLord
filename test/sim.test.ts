@@ -1,4 +1,6 @@
 import { expect, test } from 'vitest';
+import { writeFileSync } from 'node:fs';
+import { CREW, Pilot, trial } from './pilots';
 import { Bot } from '../src/sim/bot';
 import { MAX_HP, POINTS, WORLD, tune } from '../src/sim/config';
 import { Sim, wrap } from '../src/sim/sim';
@@ -26,7 +28,7 @@ function turnAround(drift: boolean) {
   let t = 0, seen = 0, last = 0, far = 0;
   p.input.turn = 1; p.input.drift = drift;
   while (seen < 2.9 && t < 6) {
-    if (drift && Math.abs(p.h) > 2.6) { p.input.drift = false; p.input.turn = 0; }
+    if (drift && Math.abs(p.h) > 2.95) { p.input.drift = false; p.input.turn = 0; }
     run(1 / 60); t += 1 / 60;
     seen += wrap(travel(p) - last); last = travel(p);
     far = Math.max(far, Math.hypot(p.x - WORLD / 2, p.y - WORLD / 2));
@@ -140,11 +142,36 @@ test('tail shots and close shots do more damage, ramming hurts both', () => {
   expect(a.hp).toBeLessThan(MAX_HP); expect(b.hp).toBeLessThan(MAX_HP);
 });
 
+test('a well timed drift is better than a sloppy one', () => {
+  const out = [0.3, 0.5, 0.8].map((t) => {
+    const { s, p, run } = solo(); p.input.turn = 1; p.input.drift = true; run(t);
+    p.input.turn = 0; p.input.drift = false; s.step();
+    const e = s.events.find((x) => x.type === 'kick'); return [e?.type === 'kick' && e.perfect, Math.hypot(p.vx, p.vy)] as const;
+  });
+  expect(out.map((o) => o[0])).toEqual([false, true, false]);
+  expect(out[1][1]).toBeGreaterThan(out[0][1] + 40);
+});
+
+test('bullets miss a rolling plane, and a roll must recharge', () => {
+  const s = new Sim(2), a = s.add('A', false), b = s.add('B', false); a.x = a.y = 1500; b.x = b.y = 500; b.shield = 0;
+  b.input.roll = true; s.step(); b.input.roll = false;
+  s.bullets = [{ owner: 0, x: b.x, y: b.y, px: 0, py: 0, vx: 1, vy: 0, life: 1, full: 1, sharp: false, rocket: false }]; s.step();
+  expect(b.hp).toBe(MAX_HP); expect(s.events.some((e) => e.type === 'dodge')).toBe(true);
+  s.bullets = []; for (let i = 0; i < 40; i++) s.step(); b.input.roll = true; s.step(); expect(b.roll).toBe(0);
+});
+
+test('skill decides: a pro ends on top, a beginner near the bottom', () => {
+  const pro = trial((s, me) => new Pilot(s, me, 'pro')), mid = trial((s, me) => new Pilot(s, me, 'mid')), low = trial((s, me) => new Pilot(s, me, 'low'));
+  writeFileSync('/tmp/skill.txt', [pro, mid, low].map((r) => JSON.stringify(r)).join('\n'));
+  expect(pro.place).toBeLessThan(1.6); expect(mid.place).toBeGreaterThan(pro.place + 0.6);
+  expect(low.place).toBeGreaterThan(3); expect(pro.kills).toBeGreaterThan(mid.kills * 1.2); expect(mid.kills).toBeGreaterThan(low.kills);
+}, 60000);
+
 test('holding shift, turning and shooting does not win', () => {
   let place = 0, score = 0, best = 0;
   for (let seed = 1; seed <= 8; seed++) {
     const s = new Sim(seed), me = s.add('ME', false), crew: Bot[] = [];
-    [0.6, 0.4, 0.55, 0.3, 0.5, 0.35, 0.25].forEach((k, i) => crew.push(new Bot(s, s.add('B' + i, true), k, crew)));
+    CREW.forEach((k, i) => crew.push(new Bot(s, s.add('B' + i, true), k, crew)));
     while (!s.over) { Object.assign(me.input, { drift: true, turn: 1, fire: true, thrust: 1 }); for (const b of crew) b.think(1 / 60); s.step(); s.events.length = 0; }
     const order = [...s.planes].sort((a, b) => b.score - a.score);
     place += order.indexOf(me) + 1; score += me.score; best += order[0].score;

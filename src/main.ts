@@ -16,7 +16,7 @@ import { STEP } from './sim/config';
 import { Sim } from './sim/sim';
 
 const $ = (id: string) => document.getElementById(id)!;
-const BOTS: [string, number][] = [['SOKO', 0.6], ['GAVRAN', 0.4], ['ORAO', 0.55], ['ČAVKA', 0.3], ['KOBAC', 0.5], ['SVRAKA', 0.35], ['VRABAC', 0.25]];
+const BOTS: [string, number][] = [['SOKO', 0.85], ['GAVRAN', 0.65], ['ORAO', 0.75], ['ČAVKA', 0.45], ['KOBAC', 0.65], ['SVRAKA', 0.5], ['VRABAC', 0.35]];
 const MODES: Mode[] = ['flat', 'pixel', 'poly'];
 
 // Let the title appear first; painting the map takes a moment.
@@ -58,7 +58,7 @@ const crew: Bot[] = [];
 for (const [name, skill] of BOTS) crew.push(new Bot(sim, sim.add(name, true), skill, crew));
 const autopilot = new Bot(sim, me, 0.7); // flies the plane behind the title
 
-let state: 'title' | 'play' | 'pause' | 'end' = 'title', slow = 0, endWait = 0;
+let state: 'title' | 'play' | 'pause' | 'end' = 'title', endWait = 0;
 function setState(s: typeof state) {
   state = s;
   $('title').hidden = s === 'play';
@@ -147,7 +147,7 @@ function react() {
     if (e.type === 'zepDown') {
       for (let k = -2; k <= 2; k++) view.burst(e.x + Math.sin(sim.zep.h) * k * 26, e.y - Math.cos(sim.zep.h) * k * 26, 1);
       sound.boom(live ? 1 : 0); view.kick(8);
-      if (live) { hud.say(`${sim.planes[e.by].name} > CEPELIN`, '#ffc857'); if (e.by === me.id) { hud.shout('CEPELIN +300!', '#ffc857'); slow = 0.16; } }
+      if (live) { hud.say(`${sim.planes[e.by].name} > CEPELIN`, '#ffc857'); if (e.by === me.id) { hud.shout('CEPELIN +300!', '#ffc857'); } }
       continue;
     }
     const p = sim.planes[e.id], mine = p === me;
@@ -158,13 +158,18 @@ function react() {
       view.burst(e.x, e.y, 1); sound.boom(vol(e.x, e.y)); view.kick(8 * vol(e.x, e.y));
       const by = e.by < 0 ? 'CEPELIN' : sim.planes[e.by].name;
       if (live) hud.say(`${by} > ${p.name}`, e.by === me.id ? '#ffc857' : e.by < 0 ? '#e2553d' : LIVERIES[e.by % LIVERIES.length].light);
-      if (e.by === me.id && live) { slow = 0.09; if (me.streak > 1) hud.shout(STREAKS[Math.min(5, me.streak)], '#ffc857'); }
+      if (e.by === me.id && live) { if (me.streak > 1) hud.shout(STREAKS[Math.min(5, me.streak)], '#ffc857'); }
     } else if (e.type === 'pickup') {
       view.sparkle(e.x, e.y);
       if (mine && live) { sound.pick(); hud.shout(WEAPONS[e.kind], PICK_COLOR[e.kind]); }
     } else if (mine && live && e.type === 'boost') { sound.boost(); view.kick(2.5); }
     else if (mine && live && e.type === 'hot') sound.jam();
-    else if (mine && live && e.type === 'kick') { sound.kick(); view.kick(2); }
+    else if (e.type === 'roll') { if (mine && live) sound.roll(); }
+    else if (mine && live && e.type === 'dodge') { hud.pop(p.x, p.y, 'IZBEGAO!', '#83d3e0'); sound.pick(); }
+    else if (mine && live && e.type === 'kick') {
+      sound.kick();
+      if (e.perfect) { hud.pop(p.x, p.y, 'SAVRŠENO!', '#ffc857'); view.sparkle(p.x, p.y); sound.pick(); }
+    }
   }
   sim.events.length = 0;
 }
@@ -172,8 +177,7 @@ function react() {
 // The rules always run at 60 steps a second, whatever the screen's speed.
 let last = performance.now(), bank = 0, clock = 0;
 function advance(real: number) {
-  let dt = state === 'pause' ? 0 : real;
-  if (slow > 0) { slow -= real; dt *= 0.15; } // a blink of slow motion on a kill
+  const dt = state === 'pause' ? 0 : real;
   if (state !== 'pause') {
     clock += dt; bank += dt;
     if (state === 'play') controls.read(me.input);

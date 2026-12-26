@@ -9,15 +9,19 @@ npm install
 npm run dev
 ```
 
-`npm test` proverava fiziku i botove, `npm run build` pravi verziju za Vercel (folder `dist`).
+`npm test` proverava fiziku, botove i da li bolji igrač stvarno pobeđuje, `npm run build` pravi verziju za Vercel (folder `dist`).
 
 ## Igra
 
 Partija traje 3 minuta, a pobeđuje ko ima najviše poena.
 
-- Obaranje 100, niz obaranja +50 za svako sledeće, pomoć 40, cepelin 300.
+- Obaranje 100, pomoć 40, cepelin 300. Svako obaranje bez pada diže vrednost sledećeg za 25%, najviše do x3.
 - Metak iz blizine pravi veću štetu, a pogodak u rep još 50% veću. Sudar šteti obojici.
 - Puške se greju. Hlade se samo dok ne držiš okidač.
+- Kočnica (S) pravi mnogo oštriju krivinu.
+- Drift pušten u zlatnom delu trake je savršen: jači udar, pola drifta nazad i hladnije puške.
+- Okret (Q) traje 0,4 s i meci te tada promaše.
+- Crveni krstić pokazuje gde da pucaš da bi metak i avion stigli zajedno.
 - Drift troši traku koja se puni samo kad pustiš Shift.
 - Baloni nose sanduke: trojka, rafal, rakete, popravka.
 
@@ -28,6 +32,7 @@ Partija traje 3 minuta, a pobeđuje ko ima najviše poena.
 | A / D | skretanje |
 | W / S | gas / kočnica |
 | Shift ili desni klik | drift: brz okret, kad pustiš dobijaš ubrzanje |
+| Q ili srednji klik | okret, meci te promaše (sa čekanjem) |
 | Space | boost (sa čekanjem) |
 | E ili levi klik | pucanje (sa čekanjem) |
 | V | izgled: čist 2D / pixel / low poly |

@@ -1,6 +1,6 @@
 // What every way of drawing the game shares: camera, particles, screen size.
 import * as THREE from 'three';
-import { LOW_HP, MAX_HP } from '../sim/config';
+import { LOW_HP, MAX_HP, ROLL } from '../sim/config';
 import { type Plane, type Sim, wrap } from '../sim/sim';
 import type { Glyph } from './sprites';
 
@@ -20,7 +20,7 @@ export interface Particle { x: number; y: number; z: number; vx: number; vy: num
 export const MAXP = 1000;
 export const TRAIL = 40;
 export type Ease = (rate: number) => number;
-export interface Pose { x: number; y: number; h: number; bank: number; pitch: number; bob: number; flash: number; trail: { x: number; y: number; z: number; a: number }[][]; tick: number }
+export interface Pose { x: number; y: number; h: number; bank: number; pitch: number; bob: number; roll: number; flash: number; trail: { x: number; y: number; z: number; a: number }[][]; tick: number }
 
 export abstract class View {
   readonly scene = new THREE.Scene();
@@ -36,6 +36,12 @@ export abstract class View {
   protected alt = 46; // flying height; each view can choose its own
   chase = true;
   width = 1; height = 1; pixel = 1;
+  // The picture is a little larger than the window (pad, in game pixels). That
+  // room lets a pixel-exact view slide by fractions of a pixel: sharp and smooth.
+  protected pad = 0;
+  private slideX = 0;
+  private slideY = 0;
+  private window = { w: 1, h: 1, dpr: 1 };
 
   constructor(protected gl: THREE.WebGLRenderer) {}
 
@@ -46,8 +52,9 @@ export abstract class View {
   resize(cssW: number, cssH: number, dpr: number) {
     const w = Math.round(cssW * dpr), h = Math.round(cssH * dpr), c = this.gl.domElement;
     this.pixel = Math.max(1, Math.round(h / this.rows));
-    this.width = Math.ceil(w / this.pixel);
-    this.height = Math.ceil(h / this.pixel);
+    this.window = { w, h, dpr };
+    this.width = Math.ceil(w / this.pixel) + this.pad * 2;
+    this.height = Math.ceil(h / this.pixel) + this.pad * 2;
     this.gl.setSize(this.width, this.height, false);
     c.style.width = (this.width * this.pixel) / dpr + 'px';
     c.style.height = (this.height * this.pixel) / dpr + 'px';
@@ -56,7 +63,14 @@ export abstract class View {
   /** Where a map point lands on screen, as fractions 0..1. */
   project(x: number, y: number, z = this.alt) {
     const v = new THREE.Vector3(x, z, y).project(this.camera);
-    return { x: v.x * 0.5 + 0.5, y: 0.5 - v.y * 0.5, behind: v.z > 1 };
+    const { w, h } = this.window, q = this.pixel;
+    return { x: (((v.x * 0.5 + 0.5) * this.width - this.pad) * q - this.slideX) / w, y: (((0.5 - v.y * 0.5) * this.height - this.pad) * q - this.slideY) / h, behind: v.z > 1 };
+  }
+  /** Shift the finished picture by part of a game pixel. */
+  protected slide(x: number, y: number) {
+    this.slideX = Math.round(x * this.pixel); this.slideY = Math.round(y * this.pixel);
+    const off = this.pad * this.pixel, d = this.window.dpr;
+    this.gl.domElement.style.transform = `translate(${-(off + this.slideX) / d}px, ${-(off + this.slideY) / d}px)`;
   }
 
   abstract draw(sim: Sim, me: Plane, alpha: number, dt: number, time: number): void;
@@ -84,17 +98,19 @@ export abstract class View {
 
   /** Position, lean and trails of one plane, plus the smoke it makes. */
   protected pose(p: Plane, alpha: number, dt: number, time: number, ease: Ease): Pose {
-    const v = (this.poses[p.id] ??= { x: 0, y: 0, h: 0, bank: 0, pitch: 0, bob: 0, flash: 0, trail: [[], []], tick: 0 });
+    const v = (this.poses[p.id] ??= { x: 0, y: 0, h: 0, bank: 0, pitch: 0, bob: 0, roll: 0, flash: 0, trail: [[], []], tick: 0 });
     const x = v.x = p.px + (p.x - p.px) * alpha, y = v.y = p.py + (p.y - p.py) * alpha;
     const h = v.h = p.ph + wrap(p.h - p.ph) * alpha;
     v.bob = Math.sin(time * 2.1 + p.id) * 1.2;
     const bank = Math.max(-1.1, Math.min(1.1, p.spin * 0.34 + p.slip * 0.0022));
     v.bank += (bank - v.bank) * ease(10);
     const pitch = p.boostLeft > 0 ? -0.2 : p.input.thrust < 0 ? 0.14 : p.input.thrust > 0 ? -0.05 : 0;
+    // A roll is one full turn round the long axis.
+    v.roll = p.roll > 0 ? (1 - (p.roll - alpha / 60) / ROLL.time) * 6.283 * p.rollDir : 0;
     v.pitch += (pitch - v.pitch) * ease(6);
     v.flash = Math.max(0, v.flash - dt * 7);
 
-    const force = Math.min(1, Math.abs(p.slip) / 130 + Math.abs(p.spin) * 0.14 + (p.boostLeft > 0 || p.kick > 0 ? 0.7 : 0));
+    const force = Math.min(1, Math.abs(p.slip) / 130 + Math.abs(p.spin) * 0.14 + (p.boostLeft > 0 || p.kick > 0 || p.roll > 0 ? 0.7 : 0));
     const a = p.alive ? 0.08 + force * 0.8 : 0;
     v.tick += dt;
     if (v.tick >= 1 / 60 || !v.trail[0].length) { // same trail length on every screen speed

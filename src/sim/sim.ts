@@ -1,7 +1,7 @@
 // The game rules. No graphics, no browser: the same file can later run on a
 // server for multiplayer. A plane only ever receives an Input, so a player at
 // the keyboard, a bot and a friend over the network are all handled the same.
-import { COOL_TIME, HIT_RADIUS, LOW_HP, MATCH_TIME, MAX_HP, PICK_RADIUS, POINTS, RAM_DAMAGE, RESPAWN, ROCKET_DAMAGE, SHIELD, STEP, WEAPON_TIME, WORLD, ZEP, tune } from './config';
+import { COOL_TIME, HIT_RADIUS, LOW_HP, MATCH_TIME, MAX_HP, PERFECT, PICK_RADIUS, POINTS, RAM_DAMAGE, RESPAWN, ROCKET_DAMAGE, ROLL, SHIELD, STEP, WEAPON_TIME, WORLD, ZEP, tune, worth } from './config';
 import { makeRng } from './rng';
 
 export interface Input {
@@ -10,8 +10,9 @@ export interface Input {
   drift: boolean;
   boost: boolean;
   fire: boolean;
+  roll: boolean;
 }
-export const idle = (): Input => ({ turn: 0, thrust: 0, drift: false, boost: false, fire: false });
+export const idle = (): Input => ({ turn: 0, thrust: 0, drift: false, boost: false, fire: false, roll: false });
 
 export type Weapon = 'gun' | 'triple' | 'rapid' | 'rocket';
 export type PickupKind = 'triple' | 'rapid' | 'rocket' | 'heal';
@@ -51,6 +52,11 @@ export interface Plane {
   hurtBy: Record<number, number>; // damage taken in this life, per attacker
   ramWait: number;
   streak: number; //         quick kills in a row
+  run: number; //            kills in this life, raises the score of the next
+  roll: number; //           time left of a barrel roll
+  rollWait: number;
+  rollDir: number;
+  dodged: boolean;
   lastKill: number;
   input: Input;
 }
@@ -74,7 +80,8 @@ export type GameEvent =
   | { type: 'ram'; x: number; y: number }
   | { type: 'hot'; id: number }
   | { type: 'kill'; id: number; by: number; x: number; y: number }
-  | { type: 'boost' | 'kick' | 'spawn'; id: number }
+  | { type: 'boost' | 'spawn' | 'roll' | 'dodge'; id: number }
+  | { type: 'kick'; id: number; perfect: boolean }
   | { type: 'pickup'; id: number; kind: PickupKind; x: number; y: number }
   | { type: 'blast'; x: number; y: number }
   | { type: 'zepIn' }
@@ -108,7 +115,7 @@ export class Sim {
     this.bullets = []; this.pickups = [];
     this.zep.alive = false; this.zep.wait = ZEP.first;
     this.left = MATCH_TIME; this.over = false; this.dropWait = 1;
-    for (const p of this.planes) { p.score = p.kills = p.deaths = p.dealt = p.streak = 0; p.lastKill = -99; Object.assign(p.input, idle()); p.alive = false; }
+    for (const p of this.planes) { p.score = p.kills = p.deaths = p.dealt = p.streak = p.run = 0; p.lastKill = -99; Object.assign(p.input, idle()); p.alive = false; }
     for (const p of this.planes) this.spawn(p);
   }
 
@@ -119,7 +126,7 @@ export class Sim {
       hp: MAX_HP, alive: false, respawn: 0, shield: 0,
       boostLeft: 0, boostWait: 0, fireWait: 0, gun: 1,
       drifting: false, driftTime: 0, stamina: 1, tired: false, heat: 0, hot: false, kick: 0, slip: 0, weapon: 'gun', weaponLeft: 0,
-      score: 0, kills: 0, deaths: 0, dealt: 0, hurtBy: {}, ramWait: 0, streak: 0, lastKill: -99, input: idle(),
+      score: 0, kills: 0, deaths: 0, dealt: 0, hurtBy: {}, ramWait: 0, streak: 0, run: 0, roll: 0, rollWait: 0, rollDir: 1, dodged: false, lastKill: -99, input: idle(),
     };
     this.planes.push(p);
     this.spawn(p);
@@ -144,7 +151,7 @@ export class Sim {
     p.vy = -Math.cos(p.h) * tune.cruise;
     p.px = p.x; p.py = p.y; p.ph = p.h;
     p.spin = p.slip = p.boostLeft = p.boostWait = p.fireWait = p.driftTime = p.kick = p.weaponLeft = 0;
-    p.stamina = 1; p.heat = 0; p.tired = p.hot = false; p.hurtBy = {}; p.ramWait = 0;
+    p.stamina = 1; p.heat = 0; p.tired = p.hot = false; p.hurtBy = {}; p.ramWait = p.run = p.roll = p.rollWait = 0;
     p.weapon = 'gun';
     p.hp = MAX_HP; p.alive = true; p.shield = SHIELD; p.drifting = false;
     this.events.push({ type: 'spawn', id: p.id });
@@ -180,6 +187,15 @@ export class Sim {
     if (!i.fire) p.heat = Math.max(0, p.heat - STEP / COOL_TIME);
     if (p.heat <= 0) p.hot = false;
     if (p.weapon !== 'gun' && (p.weaponLeft -= STEP) <= 0) p.weapon = 'gun';
+
+    // Barrel roll: a short sidestep that bullets pass under. Timing is all.
+    if (p.roll > 0) p.roll = Math.max(0, p.roll - STEP);
+    else if (p.rollWait > 0) p.rollWait = Math.max(0, p.rollWait - STEP);
+    else if (i.roll) {
+      p.roll = ROLL.time; p.rollWait = ROLL.wait; p.dodged = false;
+      p.rollDir = i.turn < 0 ? -1 : 1;
+      this.events.push({ type: 'roll', id: p.id });
+    }
 
     // Boost: one fixed burst, then a wait before the next one.
     if (p.boostLeft > 0) {
@@ -218,13 +234,17 @@ export class Sim {
       if (was) {
         // Letting go: the plane grips and shoots off where the nose points.
         if (p.driftTime > 0.25) {
-          p.kick = 0.4;
-          speed += tune.driftKick;
-          this.events.push({ type: 'kick', id: p.id });
+          // Well timed: a stronger push, half the drift bar back, cooler guns.
+          const perfect = p.driftTime >= PERFECT.from && p.driftTime <= PERFECT.to;
+          p.kick = perfect ? 0.55 : 0.35;
+          speed += tune.driftKick * (perfect ? 1.4 : 0.5);
+          if (perfect) { p.stamina = Math.min(1, p.stamina + 0.5); if (!p.hot) p.heat = Math.max(0, p.heat - 0.5); }
+          this.events.push({ type: 'kick', id: p.id, perfect });
         }
         p.driftTime = 0;
       }
-      want = turn * tune.turnRate * (1.12 - 0.12 * Math.min(2, speed / tune.cruise));
+      // Slow planes turn much tighter: braking for a corner is worth learning.
+      want = turn * tune.turnRate * (1.5 - 0.5 * Math.min(2, speed / tune.cruise));
     }
     // Past the edge of the map the wind turns you back towards the middle.
     if (out > 0) {
@@ -244,12 +264,13 @@ export class Sim {
     const v = toward(speed, target * (p.drifting ? 0.9 : 1) * (p.hp < LOW_HP ? 0.88 : 1), push);
     p.vx = Math.sin(dir) * v;
     p.vy = -Math.cos(dir) * v;
-    p.x += p.vx * STEP;
-    p.y += p.vy * STEP;
+    const side = p.roll > 0 ? p.rollDir * ROLL.push * STEP : 0;
+    p.x += p.vx * STEP + Math.cos(p.h) * side;
+    p.y += p.vy * STEP + Math.sin(p.h) * side;
     const fx = Math.sin(p.h), fy = -Math.cos(p.h);
     p.slip = p.vx * -fy + p.vy * fx;
 
-    if (i.fire && p.fireWait <= 0 && !p.hot && !this.over) this.shoot(p, fx, fy);
+    if (i.fire && p.fireWait <= 0 && !p.hot && p.roll <= 0 && !this.over) this.shoot(p, fx, fy);
   }
 
   // Bullets go where the nose points, so you can shoot sideways in a drift.
@@ -312,6 +333,10 @@ export class Sim {
       for (const p of this.planes) {
         if (!p.alive || p.id === b.owner || b.life <= 0) continue;
         if (Math.hypot(p.x - b.x, p.y - b.y) > HIT_RADIUS) continue;
+        if (p.roll > 0) {
+          if (!p.dodged) { p.dodged = true; p.rollWait *= 0.5; if (!p.hot) p.heat = Math.max(0, p.heat - 0.3); this.events.push({ type: 'dodge', id: p.id }); }
+          continue;
+        }
         const near = b.life / b.full;
         b.life = 0;
         if (b.rocket) this.events.push({ type: 'blast', x: b.x, y: b.y });
@@ -344,7 +369,8 @@ export class Sim {
       k.kills++;
       k.streak = k.lastKill - this.left < 5 && k.streak > 0 ? k.streak + 1 : 1;
       k.lastKill = this.left;
-      k.score += POINTS.kill + POINTS.streak * Math.min(4, k.streak - 1);
+      k.score += Math.round(POINTS.kill * worth(k.run));
+      k.run++;
       if (k.alive) k.hp = Math.min(MAX_HP, k.hp + 15); // a small reward for staying in the fight
       for (const [id, d] of Object.entries(p.hurtBy)) if (+id !== by && d >= 30) this.planes[+id].score += POINTS.assist;
     }
@@ -355,7 +381,7 @@ export class Sim {
   /** Planes that crash into each other both take damage and bounce apart. */
   private ram() {
     for (const a of this.planes) for (const b of this.planes) {
-      if (b.id <= a.id || !a.alive || !b.alive || a.shield > 0 || b.shield > 0 || a.ramWait > 0 || b.ramWait > 0) continue;
+      if (b.id <= a.id || !a.alive || !b.alive || a.shield > 0 || b.shield > 0 || a.roll > 0 || b.roll > 0 || a.ramWait > 0 || b.ramWait > 0) continue;
       const dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy) || 1;
       if (d > 17) continue;
       a.ramWait = b.ramWait = 0.7;

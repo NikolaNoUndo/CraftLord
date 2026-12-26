@@ -13,7 +13,7 @@ export class Controls {
     addEventListener('keydown', (e) => {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       if (typing(e) && (e.code !== 'KeyT' || (e.target as HTMLElement).id === 'name')) return;
-      if (this.active && /^(Key[WASDE]|Space|Arrow.*)$/.test(e.code)) e.preventDefault();
+      if (this.active && /^(Key[WASDEQ]|Space|Arrow.*)$/.test(e.code)) e.preventDefault();
       if (!e.repeat) this.onKey(e.code);
       this.keys.add(e.code);
     });
@@ -32,6 +32,7 @@ export class Controls {
     out.thrust = (k('KeyW', 'ArrowUp') ? 1 : 0) - (k('KeyS', 'ArrowDown') ? 1 : 0);
     out.drift = k('ShiftLeft', 'ShiftRight') || this.mouse.has(2);
     out.boost = k('Space');
+    out.roll = k('KeyQ') || this.mouse.has(1);
     out.fire = k('KeyE') || this.mouse.has(0);
   }
 }

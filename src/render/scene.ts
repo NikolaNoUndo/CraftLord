@@ -51,6 +51,7 @@ interface PlaneModel { root: THREE.Group; tilt: THREE.Group; prop: THREE.Mesh; s
 
 export class PixelView extends View {
   protected rows = 250;
+  protected pad = 1;
   private tilted = new THREE.PerspectiveCamera(FOV, 1, 50, 4000);
   private above = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 2000);
   camera: THREE.Camera = this.tilted;
@@ -98,6 +99,7 @@ export class PixelView extends View {
 
   resize(w: number, h: number, dpr: number) {
     super.resize(w, h, dpr);
+    this.slide(0, 0);
     this.uniforms.res.value.set(this.width, this.height);
     this.tilted.aspect = this.width / this.height;
     this.tilted.updateProjectionMatrix();
@@ -296,12 +298,15 @@ export class PixelView extends View {
     const [sx, sy] = this.jolt(dt), f = this.focus;
     if (this.flat) {
       // Whole pixels only: the map and all sprites stay perfectly sharp.
-      const x = Math.round(f.x + sx) + (this.width % 2) / 2, y = Math.round(f.z + sy) + (this.height % 2) / 2;
+      const rx = Math.round(f.x + sx), ry = Math.round(f.z + sy);
+      this.slide(f.x + sx - rx, f.z + sy - ry); // the rest is moved smoothly on screen
+      const x = rx + (this.width % 2) / 2, y = ry + (this.height % 2) / 2;
       this.above.position.set(x, 900, y);
       this.above.up.set(0, 0, -1);
       this.above.lookAt(x, 0, y);
       this.uniforms.base.value = 1e5;
     } else {
+      this.slide(0, 0);
       const pitch = this.chase ? 0.82 : 1.02;
       // At this distance one map unit covers exactly one game pixel.
       const dist = this.height / (2 * Math.tan((FOV * Math.PI) / 360));
@@ -320,8 +325,8 @@ export class PixelView extends View {
       m.root.visible = p.alive;
       m.root.position.set(v.x, this.alt + v.bob, v.y);
       m.root.rotation.y = -v.h;
-      if (this.flat) { m.tilt.rotation.set(0, 0, 0); m.tilt.scale.set(Math.cos(v.bank * 0.8), 1, 1); }
-      else { m.tilt.rotation.set(v.pitch, 0, -v.bank); m.tilt.scale.set(1, 1, 1); }
+      if (this.flat) { m.tilt.rotation.set(0, 0, 0); m.tilt.scale.set(Math.cos(v.bank * 0.8 + v.roll), 1, 1); }
+      else { m.tilt.rotation.set(v.pitch, 0, -v.bank - v.roll); m.tilt.scale.set(1, 1, 1); }
       m.prop.rotation.z = time * 47;
       const blink = p.shield > 0 && Math.floor(time * 9) % 2 === 0;
       for (const mat of m.mats) mat.uniforms.flash.value = v.flash > 0.3 ? 1 : blink ? 0.55 : 0;

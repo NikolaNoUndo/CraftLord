@@ -1,5 +1,5 @@
 // The HUD is drawn on its own low-res canvas, so its pixels match the world.
-import { LOW_HP, MAX_HP, WEAPON_TIME, WORLD, ZEP, tune } from '../sim/config';
+import { LOW_HP, MAX_HP, PERFECT, ROLL, WEAPON_TIME, WORLD, ZEP, tune, worth } from '../sim/config';
 import { type Plane, type Sim, angleTo, wrap } from '../sim/sim';
 import { LIVERIES, PICK_COLOR } from './sprites';
 import type { View } from './view';
@@ -110,13 +110,26 @@ export class Hud {
       ctx.fillStyle = this.mark > 0 ? '#ffffff' : '#ffc857';
       for (const a of [-1, 1]) for (const b of [-1, 1]) { ctx.fillRect(x + a * r - (a > 0 ? 4 : 0), y + b * r, 5, 1); ctx.fillRect(x + a * r, y + b * r - (b > 0 ? 4 : 0), 1, 5); }
     }
+    if (aim && me.alive) { // where to shoot so that bullet and plane meet
+      const lead = best / (tune.bulletSpeed + Math.hypot(me.vx, me.vy) * 0.5), s = at(aim.x + aim.vx * lead, aim.y + aim.vy * lead), x = Math.round(s.x), y = Math.round(s.y);
+      ctx.fillStyle = INK; ctx.fillRect(x - 3, y - 1, 7, 3); ctx.fillRect(x - 1, y - 3, 3, 7);
+      ctx.fillStyle = '#ff6a4d'; ctx.fillRect(x - 2, y, 5, 1); ctx.fillRect(x, y - 2, 1, 5);
+    }
+    if (me.drifting && me.alive) { // drift timer: let go in the gold part
+      const w = 38, x = Math.round(m.x - w / 2), y = Math.round(m.y + 24), px = (t: number) => Math.round((Math.min(t, tune.driftMax) / tune.driftMax) * w);
+      const good = me.driftTime >= PERFECT.from && me.driftTime <= PERFECT.to;
+      ctx.fillStyle = INK; ctx.fillRect(x - 1, y - 1, w + 2, 6);
+      ctx.fillStyle = good ? '#fff3c4' : '#c98b2c'; ctx.fillRect(x + px(PERFECT.from), y, px(PERFECT.to) - px(PERFECT.from), 4);
+      ctx.fillStyle = '#ece6cf'; ctx.fillRect(x + px(me.driftTime) - 1, y - 2, 2, 8);
+    }
     this.mark -= dt;
 
     // Own state.
-    const y = H - 14, low = me.hp < LOW_HP, blink = Math.floor(sim.left * 6) % 2 === 0;
-    ctx.fillStyle = '#0c110f99'; ctx.fillRect(4, y - 44, 143, 60);
-    this.text('AVION', 8, y - 42, DIM); this.bar(56, y - 40, 10, me.alive ? me.hp / MAX_HP : 0, low ? '#e2553d' : '#9dbb62');
-    this.text(String(Math.ceil(me.alive ? me.hp : 0)), 120, y - 42, low && blink ? '#e2553d' : PAPER);
+    const y = H - 16, low = me.hp < LOW_HP, blink = Math.floor(sim.left * 6) % 2 === 0;
+    ctx.fillStyle = '#0c110f99'; ctx.fillRect(4, y - 58, 143, 74);
+    this.text('OKRET', 8, y - 42, DIM); this.bar(56, y - 40, 10, 1 - me.rollWait / ROLL.wait, me.rollWait <= 0 ? '#83d3e0' : '#47707c');
+    this.text('AVION', 8, y - 56, DIM); this.bar(56, y - 54, 10, me.alive ? me.hp / MAX_HP : 0, low ? '#e2553d' : '#9dbb62');
+    this.text(String(Math.ceil(me.alive ? me.hp : 0)), 120, y - 56, low && blink ? '#e2553d' : PAPER);
     const boost = me.boostLeft > 0 ? me.boostLeft / tune.boostTime : 1 - me.boostWait / Math.max(0.01, tune.boostDelay);
     this.text('BOOST', 8, y - 28, DIM); this.bar(56, y - 26, 10, boost, me.boostLeft > 0 ? '#eafcff' : boost >= 1 ? '#6fc0cf' : '#47707c');
     this.text('DRIFT', 8, y - 14, me.tired ? '#e2553d' : DIM); this.bar(56, y - 12, 10, me.stamina, me.tired ? '#a5503f' : me.drifting ? '#ffe9a8' : '#d9a441');
@@ -128,6 +141,7 @@ export class Hud {
     // Clock and leaderboard.
     const t = Math.ceil(sim.left), late = t <= 20 && t % 2 === 0;
     this.text(Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'), W / 2, 6, late ? '#e2553d' : PAPER, 0.5);
+    if (me.run > 0) this.text('x' + worth(me.run).toFixed(2), W / 2, 18, '#ffc857', 0.5);
     const order = ranking(sim), rows = H < 230 ? 4 : 8;
     let row = 0;
     ctx.fillStyle = '#0c110f99'; ctx.fillRect(4, 4, 131, rows * 11 + 4);
