@@ -196,7 +196,7 @@ function puffMap() {
 const ABYSS = L('#5592d6');
 // Blue-lavender below and in the folds, sky blue where it is open, a breath of rose, then warm white in the sun.
 const TINT = `vec3 tint(float lit,float open,float ao){ vec3 c=mix(${L('#5a70c4')},${L('#9cc3f3')},open)*mix(.5,.86,ao);
-  c=mix(c,${L('#dccbe2')}*.8,smoothstep(.04,.42,lit)*.8); return mix(c,${L('#fffaf3')}*mix(.7,.93,ao),smoothstep(.34,1.,lit)); }`;
+  c=mix(c,${L('#dccbe2')}*.8,smoothstep(.04,.42,lit)*.8); return mix(c,${L('#fffaf3')}*mix(.6,.82,ao),smoothstep(.34,1.,lit)); }`;
 /** Looks: `sea` is solid with dissolving edges, `mist` is its thin rim over the land,
  *  `lone` is a see-through single cloud, `floor` is what shines up from below. */
 export function cloudMaterials() {
