@@ -52,6 +52,7 @@ export class HdView extends View {
   private cloth = dress(new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: 0.5, clearcoat: 0.4 }), { key: 'cloth', clouds: false });
   private zep = airship();
   private zepFlash = 0;
+  private beat = false;
   private land!: Land;
   // Quality adapts to the computer, see pace.ts.
   private pace = new Pace();
@@ -333,7 +334,7 @@ export class HdView extends View {
     l.v += ((this.wide - l.x) * (boost ? 95 : 30) - l.v * (boost ? 11 : 9.5)) * h; l.x += l.v * h;
     this.lean += ((this.poses[me.id]?.bank ?? 0) * this.behind - this.lean) * ease(5.5);
     this.away += ((me.alive ? 0 : 1) - this.away) * ease(me.alive ? 3.5 : 1.8); // step back to see your own wreck
-    const b = this.behind, pitch = 1 - 0.46 * b, dist = 250 - 64 * b + l.x * 10 + this.away * 46, flat = Math.cos(pitch) * dist, side = this.lean * -7;
+    const b = this.behind, pitch = 1 - 0.46 * b, dist = 256 - 34 * b + l.x * 10 + this.away * 46, flat = Math.cos(pitch) * dist, side = this.lean * -7;
     const s = Math.sin(this.yaw), c = Math.cos(this.yaw), px = sx * c, pz = sx * s;
     this.camera.position.set(f.x - s * flat + c * side + px, this.alt + Math.sin(pitch) * dist + sy, f.z + c * flat + s * side + pz);
     this.camera.fov = 50 + l.x * (6 + 8 * b);
@@ -351,7 +352,7 @@ export class HdView extends View {
     uniforms.uTime.value = time;
     const ease = (r: number) => 1 - Math.exp(-r * dt);
     while (this.crafts.length < sim.planes.length) { const c = craft(this.crafts.length); this.scene.add(c.root); this.crafts.push({ ...c, trail: this.ribbon() }); }
-    this.follow(me, alpha, ease, 56, this.chase);
+    this.follow(me, alpha, ease, 62, this.chase);
     this.aim(me, dt);
     const f = this.focus;
     this.grade.uniforms.rush.value = this.wide;
@@ -399,8 +400,13 @@ export class HdView extends View {
 
     this.drawSmoke(sim, me, alpha, dt);
 
-    this.gl.shadowMap.enabled = true;
-    this.gl.shadowMap.type = THREE.PCFShadowMap;
+    const sm = this.gl.shadowMap;
+    sm.enabled = true;
+    sm.type = THREE.PCFShadowMap;
+    // Shadows are redrawn every second frame: half the work, and nobody can tell.
+    this.beat = !this.beat;
+    sm.autoUpdate = false;
+    sm.needsUpdate = this.beat || !this.sun.shadow.map;
     this.composer.render(dt);
   }
 }
