@@ -1,84 +1,114 @@
 import { expect, test } from 'vitest';
 import { Bot } from '../src/sim/bot';
-import { MAX_HP, WORLD, tune } from '../src/sim/config';
+import { MATCH_SCORE, MAX_HP, WORLD, ZEP, tune } from '../src/sim/config';
 import { Sim, wrap } from '../src/sim/sim';
 
 function solo() {
   const s = new Sim(3);
   const p = s.add('P', false);
   p.x = p.y = WORLD / 2; p.h = 0; p.vx = 0; p.vy = -tune.cruise;
-  return { s, p, run: (t: number) => { for (let i = 0; i < Math.round(t * 60); i++) s.step(); } };
+  const quiet = () => { s.pickups = []; s.zep.wait = 99; };
+  return { s, p, run: (t: number) => { for (let i = 0; i < Math.round(t * 60); i++) { quiet(); s.step(); } } };
 }
 const speed = (p: { vx: number; vy: number }) => Math.hypot(p.vx, p.vy);
-const slideAngle = (p: { vx: number; vy: number; h: number }) => Math.abs(wrap(Math.atan2(p.vx, -p.vy) - p.h));
+const travel = (p: { vx: number; vy: number }) => Math.atan2(p.vx, -p.vy);
 
 test('W speeds up, S slows down', () => {
-  const a = solo(); a.p.input.thrust = 1; a.run(6);
+  const a = solo(); a.p.input.thrust = 1; a.run(3);
   expect(speed(a.p)).toBeCloseTo(tune.fast, 0);
-  a.p.input.thrust = -1; a.run(6);
+  a.p.input.thrust = -1; a.run(3);
   expect(speed(a.p)).toBeCloseTo(tune.slow, 0);
 });
 
-test('normal turning is slow, drift is a wide arc with the nose turned in', () => {
-  const a = solo(); a.p.input.turn = 1; a.run(1);
-  expect(a.p.h).toBeLessThan(1.3); // under 75 degrees in the first second
-  const b = solo(); b.p.input.turn = 1; b.p.input.drift = true; b.run(1.2);
-  const radius = (o: typeof a) => {
-    const d0 = Math.atan2(o.p.vx, -o.p.vy); o.run(0.5);
-    return (speed(o.p) * 0.5) / Math.abs(wrap(Math.atan2(o.p.vx, -o.p.vy) - d0));
-  };
-  const rn = radius(a), rd = radius(b);
-  console.log('radius normal', rn | 0, 'drift', rd | 0);
-  expect(rd).toBeGreaterThan(rn * 1.4);
-  expect(slideAngle(b.p)).toBeGreaterThan(0.8);
-  expect(speed(b.p)).toBeGreaterThan(tune.cruise * 0.9);
-  b.p.input.turn = 0; b.p.input.drift = false; b.run(1.2);
-  expect(slideAngle(b.p)).toBeLessThan(0.06);
+/** Seconds until the plane really flies back the way it came. */
+function turnAround(drift: boolean) {
+  const { p, run } = solo();
+  let t = 0, seen = 0, last = 0, far = 0;
+  p.input.turn = 1; p.input.drift = drift;
+  while (seen < 2.9 && t < 6) {
+    if (drift && Math.abs(p.h) > 2.6) { p.input.drift = false; p.input.turn = 0; }
+    run(1 / 60); t += 1 / 60;
+    seen += wrap(travel(p) - last); last = travel(p);
+    far = Math.max(far, Math.hypot(p.x - WORLD / 2, p.y - WORLD / 2));
+  }
+  return { t, far };
+}
+test('turning around: normal is calm, drift is quick, both stay on screen', () => {
+  const n = turnAround(false), d = turnAround(true);
+  expect(n.t).toBeGreaterThan(1.3); expect(n.t).toBeLessThan(2.1);
+  expect(d.t).toBeLessThan(1.25);
+  expect(n.far).toBeLessThan(210); expect(d.far).toBeLessThan(210);
+});
+
+test('letting go of a drift gives a push', () => {
+  const { s, p, run } = solo(); p.input.turn = 1; p.input.drift = true; run(0.5);
+  p.input.turn = 0; p.input.drift = false; run(0.05);
+  expect(s.events.some((e) => e.type === 'kick')).toBe(true);
+  expect(speed(p)).toBeGreaterThan(tune.cruise * 1.3);
+  run(0.6); expect(Math.abs(wrap(travel(p) - p.h))).toBeLessThan(0.08);
 });
 
 test('boost fires once, then must wait', () => {
   const { s, p, run } = solo(); p.input.boost = true;
-  run(0.5); expect(speed(p)).toBeGreaterThan(tune.fast * 1.6);
-  run(tune.boostTime + tune.boostDelay - 0.7);
+  run(0.4); expect(speed(p)).toBeGreaterThan(tune.fast * 1.5);
+  run(tune.boostTime + tune.boostDelay - 0.5);
   expect(s.events.filter((e) => e.type === 'boost')).toHaveLength(1);
-  run(0.3);
-  expect(s.events.filter((e) => e.type === 'boost')).toHaveLength(2);
+  run(0.3); expect(s.events.filter((e) => e.type === 'boost')).toHaveLength(2);
 });
 
 test('holding fire respects the delay', () => {
   const { s, p, run } = solo(); p.input.fire = true; run(2);
   const n = s.events.filter((e) => e.type === 'shot').length;
-  expect(Math.abs(n - 2 / tune.fireDelay)).toBeLessThanOrEqual(1);
+  expect(n).toBeGreaterThan(10); expect(n).toBeLessThanOrEqual(2 / tune.fireDelay + 1);
 });
 
 test('shooting down a plane scores and it comes back', () => {
   const { s, p, run } = solo();
-  const e = s.add('E', false); s.planes[1].shield = 0; e.hp = 1;
-  e.x = p.x; e.y = p.y - 100; e.h = 0; e.vx = 0; e.vy = -tune.cruise;
-  p.input.fire = true; run(1);
-  expect(e.alive).toBe(false); expect(p.kills).toBe(1);
-  p.input.fire = false; run(2.5);
+  const e = s.add('E', false); e.shield = 0; e.hp = 2;
+  e.x = p.x + 14; e.y = p.y - 160; e.h = 0; e.vx = 0; e.vy = -tune.cruise;
+  p.input.fire = true; run(0.8);
+  expect(e.alive).toBe(false); expect(p.score).toBe(1);
+  p.input.fire = false; run(2.2);
   expect(e.alive).toBe(true); expect(e.hp).toBe(MAX_HP);
+});
+
+test('crates change the weapon for a while', () => {
+  const { s, p, run } = solo();
+  s.pickups = [{ id: 1, kind: 'triple', x: p.x, y: p.y, life: 9 }]; s.step();
+  expect(p.weapon).toBe('triple');
+  s.events.length = 0; p.input.fire = true; s.step();
+  expect(s.bullets).toHaveLength(3);
+  run(10); expect(p.weapon).toBe('gun');
+});
+
+test('the airship can be shot down for bonus points', () => {
+  const s = new Sim(5), p = s.add('P', false);
+  s.zep.wait = 0; s.step(); expect(s.zep.alive).toBe(true);
+  for (let i = 0; i < ZEP.hp; i++) {
+    s.bullets.push({ owner: 0, x: s.zep.x, y: s.zep.y, px: 0, py: 0, vx: 1, vy: 0, life: 1, rocket: false });
+    p.hp = MAX_HP; s.step();
+  }
+  expect(s.zep.alive).toBe(false); expect(p.score).toBe(ZEP.score);
 });
 
 test('nobody escapes the map, even at full boost', () => {
   const a = solo(); a.p.input.boost = true; a.p.input.thrust = 1;
   let far = 0;
   for (let i = 0; i < 60 * 60; i++) { a.s.step(); far = Math.max(far, -a.p.x, -a.p.y, a.p.x - WORLD, a.p.y - WORLD); }
-  expect(far).toBeLessThan(420);
+  expect(far).toBeLessThan(330);
 });
 
-test('bots fight: kills happen, everything stays finite, same seed = same match', () => {
-  const play = () => {
-    const s = new Sim(7);
-    const bots = [0.4, 0.5, 0.6, 0.7, 0.8, 0.5].map((k, i) => new Bot(s, s.add('B' + i, true), k));
-    for (let i = 0; i < 60 * 180; i++) { for (const b of bots) b.think(1 / 60); s.step(); }
+test('a full match of bots: lively, finite, repeatable, ends with a result', () => {
+  const play = (seed: number) => {
+    const s = new Sim(seed), crew: Bot[] = [];
+    [0.6, 0.75, 0.45, 0.65, 0.3, 0.55, 0.5, 0.4].forEach((k, i) => crew.push(new Bot(s, s.add('B' + i, true), k, crew)));
+    for (let i = 0; i < 60 * 181 && !s.over; i++) { for (const b of crew) b.think(1 / 60); s.step(); }
     return s;
   };
-  const a = play(), b = play();
-  const kills = a.planes.reduce((n, p) => n + p.kills, 0);
-  console.log('kills in 3 min:', kills, a.planes.map((p) => p.kills));
-  expect(kills).toBeGreaterThan(3);
+  const a = play(7), b = play(7);
+  expect(a.over).toBe(true);
+  expect(a.planes.reduce((n, p) => n + p.deaths, 0)).toBeGreaterThan(20);
+  expect(Math.max(...a.planes.map((p) => p.score))).toBeLessThanOrEqual(MATCH_SCORE + ZEP.score);
   expect(a.planes.every((p) => Number.isFinite(p.x + p.y + p.h))).toBe(true);
-  expect(a.planes.map((p) => [p.x, p.kills])).toEqual(b.planes.map((p) => [p.x, p.kills]));
+  expect(a.planes.map((p) => [p.x, p.score])).toEqual(b.planes.map((p) => [p.x, p.score]));
 });

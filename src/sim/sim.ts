@@ -1,7 +1,7 @@
 // The game rules. No graphics, no browser: the same file can later run on a
 // server for multiplayer. A plane only ever receives an Input, so a player at
 // the keyboard, a bot and a friend over the network are all handled the same.
-import { HIT_RADIUS, MAX_HP, RESPAWN, SHIELD, STEP, WORLD, tune } from './config';
+import { HIT_RADIUS, MATCH_SCORE, MATCH_TIME, MAX_HP, PICK_RADIUS, RESPAWN, SHIELD, STEP, WEAPON_TIME, WORLD, ZEP, tune } from './config';
 import { makeRng } from './rng';
 
 export interface Input {
@@ -12,6 +12,10 @@ export interface Input {
   fire: boolean;
 }
 export const idle = (): Input => ({ turn: 0, thrust: 0, drift: false, boost: false, fire: false });
+
+export type Weapon = 'gun' | 'triple' | 'rapid' | 'rocket';
+export type PickupKind = 'triple' | 'rapid' | 'rocket' | 'heal';
+export const PICKUPS: PickupKind[] = ['triple', 'rapid', 'rocket', 'heal'];
 
 export interface Plane {
   id: number;
@@ -31,82 +35,124 @@ export interface Plane {
   fireWait: number;
   gun: number; //            which wing shoots next
   drifting: boolean;
+  driftTime: number;
+  kick: number; //           time left of the push after a drift
   slip: number; //           sideways speed
-  kills: number;
+  weapon: Weapon;
+  weaponLeft: number;
+  score: number;
   deaths: number;
+  streak: number; //         quick kills in a row
+  lastKill: number;
   input: Input;
 }
 
 export interface Bullet {
-  owner: number;
+  owner: number; // -1 = the airship
   x: number; y: number;
   px: number; py: number;
   vx: number; vy: number;
   life: number;
+  rocket: boolean;
 }
+export interface Pickup { id: number; kind: PickupKind; x: number; y: number; life: number }
+export interface Airship { x: number; y: number; px: number; py: number; h: number; hp: number; alive: boolean; wait: number; fireWait: number }
 
 export type GameEvent =
-  | { type: 'shot'; id: number; x: number; y: number }
+  | { type: 'shot'; id: number; x: number; y: number; rocket: boolean }
   | { type: 'hit'; id: number; by: number; x: number; y: number }
   | { type: 'kill'; id: number; by: number; x: number; y: number }
-  | { type: 'boost'; id: number }
-  | { type: 'spawn'; id: number };
+  | { type: 'boost' | 'kick' | 'spawn'; id: number }
+  | { type: 'pickup'; id: number; kind: PickupKind; x: number; y: number }
+  | { type: 'blast'; x: number; y: number }
+  | { type: 'zepIn' }
+  | { type: 'zepHit'; by: number; x: number; y: number }
+  | { type: 'zepDown'; by: number; x: number; y: number }
+  | { type: 'end' };
 
 export const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
-const toward = (from: number, to: number, rate: number) =>
-  to + (from - to) * Math.exp(-rate * STEP);
+export const angleTo = (a: { x: number; y: number }, b: { x: number; y: number }) => Math.atan2(b.x - a.x, -(b.y - a.y));
+const clamp = (v: number, lo = -1, hi = 1) => Math.max(lo, Math.min(hi, v));
+const toward = (from: number, to: number, rate: number) => to + (from - to) * Math.exp(-rate * STEP);
 
 export class Sim {
   planes: Plane[] = [];
   bullets: Bullet[] = [];
+  pickups: Pickup[] = [];
+  zep: Airship = { x: 0, y: 0, px: 0, py: 0, h: 0, hp: 0, alive: false, wait: ZEP.first, fireWait: 0 };
   events: GameEvent[] = [];
-  time = 0;
+  left = MATCH_TIME;
+  over = false;
+  private dropWait = 1;
+  private nextId = 1;
   rng: () => number;
 
   constructor(seed = 1) {
     this.rng = makeRng(seed);
   }
 
+  /** New match, same planes. */
+  restart() {
+    this.bullets = []; this.pickups = [];
+    this.zep.alive = false; this.zep.wait = ZEP.first;
+    this.left = MATCH_TIME; this.over = false; this.dropWait = 1;
+    for (const p of this.planes) { p.score = p.deaths = p.streak = 0; p.lastKill = -99; Object.assign(p.input, idle()); p.alive = false; }
+    for (const p of this.planes) this.spawn(p);
+  }
+
   add(name: string, bot: boolean): Plane {
     const p: Plane = {
       id: this.planes.length, name, bot,
       x: 0, y: 0, vx: 0, vy: 0, h: 0, spin: 0, px: 0, py: 0, ph: 0,
-      hp: MAX_HP, alive: true, respawn: 0, shield: 0,
+      hp: MAX_HP, alive: false, respawn: 0, shield: 0,
       boostLeft: 0, boostWait: 0, fireWait: 0, gun: 1,
-      drifting: false, slip: 0, kills: 0, deaths: 0, input: idle(),
+      drifting: false, driftTime: 0, kick: 0, slip: 0, weapon: 'gun', weaponLeft: 0,
+      score: 0, deaths: 0, streak: 0, lastKill: -99, input: idle(),
     };
     this.planes.push(p);
     this.spawn(p);
     return p;
   }
 
-  /** Try a few random places and keep the one furthest from everybody else. */
+  /** Come back near the fight, but never right on top of someone. */
   spawn(p: Plane) {
-    let best = -1;
-    for (let i = 0; i < 8; i++) {
-      const x = WORLD * (0.15 + 0.7 * this.rng());
-      const y = WORLD * (0.15 + 0.7 * this.rng());
-      let near = 1e9;
-      for (const o of this.planes)
-        if (o !== p && o.alive) near = Math.min(near, Math.hypot(o.x - x, o.y - y));
-      if (near > best) { best = near; p.x = x; p.y = y; }
+    const others = this.planes.filter((o) => o !== p && o.alive);
+    let best = 1e9;
+    for (let i = 0; i < 14; i++) {
+      const x = WORLD * (0.14 + 0.72 * this.rng()), y = WORLD * (0.14 + 0.72 * this.rng());
+      let near = 400;
+      for (const o of others) near = Math.min(near, Math.hypot(o.x - x, o.y - y));
+      const bad = Math.abs(near - 340);
+      if (bad < best) { best = bad; p.x = x; p.y = y; }
     }
-    p.h = Math.atan2(WORLD / 2 - p.x, -(WORLD / 2 - p.y));
+    let aim = { x: WORLD / 2, y: WORLD / 2 }, d = 1e9;
+    for (const o of others) { const q = Math.hypot(o.x - p.x, o.y - p.y); if (q < d) { d = q; aim = o; } }
+    p.h = angleTo(p, aim);
     p.vx = Math.sin(p.h) * tune.cruise;
     p.vy = -Math.cos(p.h) * tune.cruise;
     p.px = p.x; p.py = p.y; p.ph = p.h;
-    p.spin = p.slip = p.boostLeft = p.boostWait = p.fireWait = 0;
+    p.spin = p.slip = p.boostLeft = p.boostWait = p.fireWait = p.driftTime = p.kick = p.weaponLeft = 0;
+    p.weapon = 'gun';
     p.hp = MAX_HP; p.alive = true; p.shield = SHIELD; p.drifting = false;
     this.events.push({ type: 'spawn', id: p.id });
   }
 
   step() {
-    this.time += STEP;
+    if (!this.over) {
+      this.left -= STEP;
+      if (this.left <= 0 || this.planes.some((p) => p.score >= MATCH_SCORE)) {
+        this.left = Math.max(0, this.left);
+        this.over = true;
+        this.events.push({ type: 'end' });
+      }
+    }
     for (const p of this.planes) {
       if (p.alive) this.fly(p);
       else if ((p.respawn -= STEP) <= 0) this.spawn(p);
     }
+    this.moveAirship();
     this.moveBullets();
+    this.movePickups();
   }
 
   private fly(p: Plane) {
@@ -114,6 +160,8 @@ export class Sim {
     p.px = p.x; p.py = p.y; p.ph = p.h;
     p.shield = Math.max(0, p.shield - STEP);
     p.fireWait = Math.max(0, p.fireWait - STEP);
+    p.kick = Math.max(0, p.kick - STEP);
+    if (p.weapon !== 'gun' && (p.weaponLeft -= STEP) <= 0) p.weapon = 'gun';
 
     // Boost: one fixed burst, then a wait before the next one.
     if (p.boostLeft > 0) {
@@ -125,43 +173,52 @@ export class Sim {
       p.boostLeft = tune.boostTime;
       this.events.push({ type: 'boost', id: p.id });
     }
-    const speed = Math.hypot(p.vx, p.vy);
+
+    let speed = Math.hypot(p.vx, p.vy);
     let dir = Math.atan2(p.vx, -p.vy); //  where the plane is really going
     let slip = wrap(p.h - dir); //         how far the nose points away from that
-    const turn = Math.max(-1, Math.min(1, i.turn));
+    const turn = clamp(i.turn);
     const out = Math.max(-p.x, -p.y, p.x - WORLD, p.y - WORLD, 0);
+    const was = p.drifting;
     p.drifting = i.drift && out <= 0;
 
-    let want: number, path: number;
+    let want: number, path = 0;
     if (p.drifting) {
-      // Drift: the nose swings into the turn up to driftAngle and holds there,
-      // while the plane keeps its speed and sweeps along a wide arc.
+      // Drift: the nose whips round towards driftAngle while the plane keeps its
+      // speed and sweeps along an arc. This is the quick way to turn around.
+      p.driftTime += STEP;
       const max = (tune.driftAngle * Math.PI) / 180;
-      path = (speed / tune.driftRadius) * Math.max(-1.3, Math.min(1.3, slip / max));
-      if (p.boostLeft > 0) path *= 1.5;
-      const room = Math.max(-1, Math.min(1, (turn * max - slip) / 0.35));
+      path = (speed / tune.driftRadius) * clamp(slip / max, -1.3, 1.3);
+      const room = clamp((turn * max - slip) / 0.5);
       want = path + (turn ? room * tune.driftSwing : 0);
     } else {
-      // Normal flight: a heavy plane that turns slowly, wider when it is fast.
-      want = turn * tune.turnRate * (1.15 - 0.15 * Math.min(2, speed / tune.cruise));
-      path = 0;
+      if (was) {
+        // Letting go: the plane grips and shoots off where the nose points.
+        if (p.driftTime > 0.25) {
+          p.kick = 0.4;
+          speed += tune.driftKick;
+          this.events.push({ type: 'kick', id: p.id });
+        }
+        p.driftTime = 0;
+      }
+      want = turn * tune.turnRate * (1.12 - 0.12 * Math.min(2, speed / tune.cruise));
     }
     // Past the edge of the map the wind turns you back towards the middle.
     if (out > 0) {
-      const home = wrap(Math.atan2(WORLD / 2 - p.x, -(WORLD / 2 - p.y)) - p.h);
-      const force = Math.min(1, out / 90);
-      want = want * (1 - force) + Math.max(-1, Math.min(1, home * 2)) * 3 * force;
+      const home = wrap(angleTo(p, { x: WORLD / 2, y: WORLD / 2 }) - p.h);
+      const force = Math.min(1, out / 80);
+      want = want * (1 - force) + clamp(home * 2) * 3.4 * force;
     }
     p.spin = toward(p.spin, want, p.drifting || out > 0 ? tune.turnResponse * 2.5 : tune.turnResponse);
     p.h = wrap(p.h + p.spin * STEP);
 
     slip = wrap(p.h - dir);
-    dir += p.drifting ? path * STEP : slip * (1 - Math.exp(-tune.grip * STEP));
+    dir += p.drifting ? path * STEP : slip * (1 - Math.exp(-tune.grip * (p.kick > 0 ? 1.7 : 1) * STEP));
     const target = p.boostLeft > 0 ? tune.boostSpeed
       : i.thrust > 0 ? tune.cruise + (tune.fast - tune.cruise) * i.thrust
       : tune.cruise + (tune.cruise - tune.slow) * i.thrust;
-    const push = p.boostLeft > 0 ? tune.accel * 4 : p.drifting ? tune.accel * 0.4 : tune.accel;
-    const v = toward(speed, target * (p.drifting ? 0.94 : 1), push);
+    const push = p.boostLeft > 0 ? tune.accel * 4 : p.drifting ? tune.accel * 0.35 : tune.accel;
+    const v = toward(speed, target * (p.drifting ? 0.9 : 1), push);
     p.vx = Math.sin(dir) * v;
     p.vy = -Math.cos(dir) * v;
     p.x += p.vx * STEP;
@@ -169,39 +226,149 @@ export class Sim {
     const fx = Math.sin(p.h), fy = -Math.cos(p.h);
     p.slip = p.vx * -fy + p.vy * fx;
 
-    if (i.fire && p.fireWait <= 0) {
-      p.fireWait = tune.fireDelay;
-      p.gun = -p.gun;
-      const bx = p.x + fx * 11 - fy * 5 * p.gun;
-      const by = p.y + fy * 11 + fx * 5 * p.gun;
-      // Bullets go where the nose points, so you can shoot sideways in a drift.
-      const v = tune.bulletSpeed + Math.max(0, p.vx * fx + p.vy * fy) * 0.5;
-      this.bullets.push({ owner: p.id, x: bx, y: by, px: bx, py: by, vx: fx * v, vy: fy * v, life: tune.bulletLife });
-      this.events.push({ type: 'shot', id: p.id, x: bx, y: by });
+    if (i.fire && p.fireWait <= 0 && !this.over) this.shoot(p, fx, fy);
+  }
+
+  // Bullets go where the nose points, so you can shoot sideways in a drift.
+  private shoot(p: Plane, fx: number, fy: number) {
+    const w = p.weapon;
+    p.fireWait = tune.fireDelay * (w === 'rapid' ? 0.5 : w === 'triple' ? 1.3 : w === 'rocket' ? 3.6 : 1);
+    p.gun = -p.gun;
+    const own = Math.max(0, p.vx * fx + p.vy * fy) * 0.5;
+    for (const a of w === 'triple' ? [-0.16, 0, 0.16] : [0]) {
+      const s = Math.sin(p.h + a), c = -Math.cos(p.h + a), v = (w === 'rocket' ? 330 : tune.bulletSpeed) + own;
+      const side = w === 'triple' ? 0 : 5 * p.gun;
+      const x = p.x + fx * 12 - fy * side, y = p.y + fy * 12 + fx * side;
+      this.bullets.push({ owner: p.id, x, y, px: x, py: y, vx: s * v, vy: c * v, life: w === 'rocket' ? 1.7 : tune.bulletLife, rocket: w === 'rocket' });
+      this.events.push({ type: 'shot', id: p.id, x, y, rocket: w === 'rocket' });
     }
   }
 
+  /** Bullets bend slightly towards a target in front of them, rockets a lot. */
+  private bend(b: Bullet) {
+    const own = this.planes[b.owner];
+    if (!own) return;
+    const rate = b.rocket ? 4.6 : tune.assist * (own.bot ? 0.35 : 1);
+    const reach = b.rocket ? 420 : 240, cone = b.rocket ? 1.2 : 0.42;
+    const dir = Math.atan2(b.vx, -b.vy);
+    let best = reach, off = 0;
+    const look = (x: number, y: number, vx: number, vy: number) => {
+      const d = Math.hypot(x - b.x, y - b.y), t = d / Math.hypot(b.vx, b.vy);
+      const o = wrap(angleTo(b, { x: x + vx * t, y: y + vy * t }) - dir);
+      if (d < best && Math.abs(o) < cone) { best = d; off = o; }
+    };
+    for (const p of this.planes) if (p.alive && p.id !== b.owner && p.shield <= 0) look(p.x, p.y, p.vx, p.vy);
+    if (this.zep.alive) look(this.zep.x, this.zep.y, 0, 0);
+    if (!off) return;
+    const n = dir + clamp(off, -rate * STEP, rate * STEP), v = Math.hypot(b.vx, b.vy);
+    b.vx = Math.sin(n) * v; b.vy = -Math.cos(n) * v;
+  }
+
   private moveBullets() {
+    const z = this.zep, zs = Math.sin(z.h), zc = -Math.cos(z.h);
     for (const b of this.bullets) {
+      this.bend(b);
       b.px = b.x; b.py = b.y;
       b.x += b.vx * STEP; b.y += b.vy * STEP;
       b.life -= STEP;
+      if (z.alive && b.owner >= 0 && b.life > 0) {
+        const dx = b.x - z.x, dy = b.y - z.y;
+        if (Math.abs(dx * zs + dy * zc) < ZEP.half && Math.abs(-dx * zc + dy * zs) < ZEP.side) {
+          b.life = 0;
+          this.hurtAirship(b);
+          continue;
+        }
+      }
       for (const p of this.planes) {
         if (!p.alive || p.id === b.owner || b.life <= 0) continue;
         if (Math.hypot(p.x - b.x, p.y - b.y) > HIT_RADIUS) continue;
         b.life = 0;
+        if (b.rocket) this.events.push({ type: 'blast', x: b.x, y: b.y });
         if (p.shield > 0) continue;
-        p.hp--;
-        p.vx += b.vx * 0.04; p.vy += b.vy * 0.04;
-        const e = { id: p.id, by: b.owner, x: p.x, y: p.y };
-        if (p.hp > 0) { this.events.push({ type: 'hit', ...e }); continue; }
-        p.alive = false;
-        p.respawn = RESPAWN;
-        p.deaths++;
-        this.planes[b.owner].kills++;
-        this.events.push({ type: 'kill', ...e });
+        this.hurt(p, b);
       }
     }
     this.bullets = this.bullets.filter((b) => b.life > 0);
+  }
+
+  private hurt(p: Plane, b: Bullet) {
+    p.hp -= b.rocket ? 3 : 1;
+    p.vx += b.vx * 0.04; p.vy += b.vy * 0.04;
+    const e = { id: p.id, by: b.owner, x: p.x, y: p.y };
+    if (p.hp > 0) { this.events.push({ type: 'hit', ...e }); return; }
+    p.alive = false;
+    p.respawn = RESPAWN;
+    p.deaths++;
+    p.streak = 0;
+    const k = this.planes[b.owner];
+    if (k && !this.over) {
+      k.score++;
+      k.streak = k.lastKill - this.left < 5 && k.streak > 0 ? k.streak + 1 : 1;
+      k.lastKill = this.left;
+      if (k.alive) k.hp = Math.min(MAX_HP, k.hp + 1); // a small reward for staying in the fight
+    }
+    this.events.push({ type: 'kill', ...e });
+    if (this.rng() < 0.55) this.drop(p.x, p.y);
+  }
+
+  // ---- crates --------------------------------------------------------------
+  private drop(x: number, y: number) {
+    const kind = PICKUPS[Math.floor(this.rng() * PICKUPS.length)];
+    this.pickups.push({ id: this.nextId++, kind, x: clamp(x, 40, WORLD - 40), y: clamp(y, 40, WORLD - 40), life: 16 });
+  }
+  private movePickups() {
+    if ((this.dropWait -= STEP) <= 0) {
+      this.dropWait = 3.2;
+      if (this.pickups.length < 9) this.drop(WORLD * (0.1 + 0.8 * this.rng()), WORLD * (0.1 + 0.8 * this.rng()));
+    }
+    for (const c of this.pickups) {
+      c.life -= STEP;
+      for (const p of this.planes) {
+        if (!p.alive || c.life <= 0 || Math.hypot(p.x - c.x, p.y - c.y) > PICK_RADIUS) continue;
+        c.life = 0;
+        if (c.kind === 'heal') p.hp = MAX_HP;
+        else { p.weapon = c.kind; p.weaponLeft = WEAPON_TIME; p.fireWait = 0; }
+        this.events.push({ type: 'pickup', id: p.id, kind: c.kind, x: c.x, y: c.y });
+      }
+    }
+    this.pickups = this.pickups.filter((c) => c.life > 0);
+  }
+
+  // ---- the airship: slow, tough, worth several points -----------------------
+  private moveAirship() {
+    const z = this.zep;
+    if (!z.alive) {
+      if ((z.wait -= STEP) > 0 || this.over) return;
+      const a = this.rng() * 6.283;
+      z.x = z.px = WORLD / 2 + Math.sin(a) * WORLD * 0.5;
+      z.y = z.py = WORLD / 2 - Math.cos(a) * WORLD * 0.5;
+      z.h = angleTo(z, { x: WORLD * (0.35 + 0.3 * this.rng()), y: WORLD * (0.35 + 0.3 * this.rng()) });
+      z.hp = ZEP.hp; z.alive = true; z.fireWait = 1;
+      this.events.push({ type: 'zepIn' });
+      return;
+    }
+    z.px = z.x; z.py = z.y;
+    z.x += Math.sin(z.h) * ZEP.speed * STEP;
+    z.y -= Math.cos(z.h) * ZEP.speed * STEP;
+    const m = 150;
+    if (z.x < m || z.y < m || z.x > WORLD - m || z.y > WORLD - m)
+      z.h = wrap(z.h + clamp(wrap(angleTo(z, { x: WORLD / 2, y: WORLD / 2 }) - z.h) * 2) * 0.35 * STEP);
+    if ((z.fireWait -= STEP) > 0) return;
+    z.fireWait = 0.55;
+    let best = 270, t: Plane | undefined;
+    for (const p of this.planes) { const d = Math.hypot(p.x - z.x, p.y - z.y); if (p.alive && p.shield <= 0 && d < best) { best = d; t = p; } }
+    if (!t) return;
+    const a = angleTo(z, t) + (this.rng() - 0.5) * 0.25;
+    this.bullets.push({ owner: -1, x: z.x, y: z.y, px: z.x, py: z.y, vx: Math.sin(a) * 260, vy: -Math.cos(a) * 260, life: 1.2, rocket: false });
+  }
+  private hurtAirship(b: Bullet) {
+    const z = this.zep;
+    z.hp -= b.rocket ? 5 : 1;
+    if (b.rocket) this.events.push({ type: 'blast', x: b.x, y: b.y });
+    if (z.hp > 0) { this.events.push({ type: 'zepHit', by: b.owner, x: b.x, y: b.y }); return; }
+    z.alive = false; z.wait = ZEP.again;
+    if (!this.over) this.planes[b.owner].score += ZEP.score;
+    for (let i = 0; i < 3; i++) this.drop(z.x + (i - 1) * 45, z.y + (this.rng() - 0.5) * 60);
+    this.events.push({ type: 'zepDown', by: b.owner, x: z.x, y: z.y });
   }
 }

@@ -1,6 +1,7 @@
 // Placeholder sprites, drawn in code. To use hand-drawn art instead, replace an
 // entry in buildAtlas() with an image: anything that is a canvas or <img> works.
 import { makeRng } from '../sim/rng';
+import { PICKUPS, type PickupKind } from '../sim/sim';
 import { Px } from './px';
 
 const INK = '#0c110f';
@@ -203,6 +204,63 @@ export function smoothUp(c: HTMLCanvasElement): HTMLCanvasElement {
   return out;
 }
 
+// Crates: a little balloon carrying a box with an icon.
+const ICONS: Record<PickupKind, string[]> = {
+  triple: ['#..#..#', '#..#..#', '#..#..#', '.......', '#..#..#', '#..#..#', '.......'],
+  rapid: ['...#...', '..###..', '.##.##.', '...#...', '..###..', '.##.##.', '##...##'],
+  rocket: ['...#...', '..###..', '..###..', '..###..', '.#####.', '.#.#.#.', '...#...'],
+  heal: ['..###..', '..###..', '#######', '#######', '#######', '..###..', '..###..'],
+};
+export const PICK_COLOR: Record<PickupKind, string> = { triple: '#f2b23e', rapid: '#e8564a', rocket: '#8a63c9', heal: '#58b368' };
+export function crateFace(kind: PickupKind): HTMLCanvasElement {
+  const p = new Px(11, 11);
+  p.rect(0, 0, 11, 11, '#f4e7c8'); p.rect(1, 1, 9, 9, PICK_COLOR[kind]);
+  ICONS[kind].forEach((r, y) => [...r].forEach((c, x) => { if (c === '#') p.set(x + 2, y + 2, '#fff8e4'); }));
+  return p.canvas();
+}
+function crate(kind: PickupKind) {
+  const p = new Px(17, 30);
+  p.disc(8.5, 7.5, 6.5, (dx, dy) => (dx + dy < -0.7 ? '#fff8e4' : dx + dy > 0.6 ? '#a8443f' : '#e8705a'));
+  p.set(5, 14, '#d8c9a4'); p.set(11, 14, '#d8c9a4'); p.set(6, 15, '#d8c9a4'); p.set(10, 15, '#d8c9a4');
+  p.rect(3, 17, 11, 11, '#f4e7c8'); p.rect(4, 18, 9, 9, PICK_COLOR[kind]);
+  ICONS[kind].forEach((r, y) => [...r].forEach((c, x) => { if (c === '#') p.set(x + 5, y + 19, '#fff8e4'); }));
+  return p.outline(INK).canvas();
+}
+
+/** A pixel face. Players smile, bots scowl. */
+export function face(mean: boolean): HTMLCanvasElement {
+  const o = mean
+    ? ['##......##', '.##....##.', '.###..###.', '.#w#..#w#.', '..........', '..######..', '.##....##.']
+    : ['..........', '.##....##.', '#ww#..#ww#', '####..####', '.##....##.', '..#....#..', '...####...'];
+  return Px.art(o, { '#': '#2a2230', w: '#fff8e4' }).canvas();
+}
+
+/** The airship as a stack of ovals, wide in the middle. */
+export const ZEP_W = 48, ZEP_H = 134;
+export function airshipLayers(): { canvas: HTMLCanvasElement; y: number[] }[] {
+  const out: { canvas: HTMLCanvasElement; y: number[] }[] = [];
+  const N = 8;
+  for (let k = 0; k <= N; k++) {
+    const t = (k / N) * 2 - 1, f = Math.sqrt(Math.max(0.06, 1 - t * t)), p = new Px(ZEP_W, ZEP_H);
+    const hx = 18 * f, hy = 62 * (0.55 + 0.45 * f);
+    for (let y = 0; y < ZEP_H; y++) for (let x = 0; x < ZEP_W; x++) {
+      const dx = (x + 0.5 - ZEP_W / 2) / hx, dy = (y + 0.5 - ZEP_H / 2) / hy;
+      if (dx * dx + Math.abs(dy) ** 2.6 > 1) continue;
+      const stripe = Math.floor((y + 4) / 14) % 2;
+      p.set(x, y, t > 0.3 ? (stripe ? '#e6d5a8' : '#c65345') : t > -0.3 ? (stripe ? '#c9b484' : '#a13f3b') : stripe ? '#8d7a5c' : '#6b2f33');
+    }
+    if (k === 4) { p.rect(3, 108, 42, 16, '#7d3438'); p.rect(4, 109, 40, 3, '#c65345'); }
+    if (k === N) {
+      p.rect(22, 104, 4, 22, '#c65345');
+      const o = ['##......##', '.###..###.', '.#w#..#w#.', '..........', '.########.', '.#w#ww#w#.'];
+      o.forEach((r, y) => [...r].forEach((c, x) => { if (c !== '.') p.rect(14 + x * 2, 24 + y * 2, 2, 2, c === '#' ? '#2a2230' : '#fff8e4'); }));
+    }
+    if (k === N / 2) p.outline(INK);
+    out.push({ canvas: p.canvas(), y: [t * 17, t * 17 + 2] });
+  }
+  return out;
+}
+
 export interface Region { u: number; v: number; du: number; dv: number; w: number; h: number }
 export interface Atlas { canvas: HTMLCanvasElement; at: Record<string, Region> }
 
@@ -222,6 +280,7 @@ export function buildAtlas(): Atlas {
   });
   Object.assign(art, { castle: castle(), church: church(), windmill: windmill(), ruin0: ruin(1), ruin1: ruin(4), rock0: rock(1), rock1: rock(5), hay: hay() });
   for (let i = 0; i < BLADE_FRAMES; i++) art['blades' + i] = blades(i);
+  for (const k of PICKUPS) art['crate_' + k] = crate(k);
   for (let i = 0; i < 4; i++) art['cloud' + i] = cloud(i);
   for (const g of GLYPHS) art['g_' + g] = glyph(g);
 
@@ -248,6 +307,8 @@ export const LIVERIES: Livery[] = [
   { main: '#3f8f7d', light: '#74bda2', dark: '#285c56', nose: '#e9dcc0' },
   { main: '#8c8f86', light: '#bcbdaf', dark: '#5b5f5c', nose: '#c9473a' },
   { main: '#c08a35', light: '#e6bb5c', dark: '#7d5626', nose: '#46596b' },
+  { main: '#4a4f63', light: '#7b84a0', dark: '#2f3245', nose: '#e2553d' },
+  { main: '#b5668a', light: '#e19ab2', dark: '#74405a', nose: '#f0e2bd' },
 ];
 export const PLANE_W = 27, PLANE_H = 25;
 

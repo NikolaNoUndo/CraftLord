@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>CraftLord</title>
-<meta name="claude:search" content="Playable prototype of CraftLord, a pixel art airplane dogfight game. The player flies a biplane over a floating countryside map with WASD, drifts, boosts and shoots at five bots, seen by a tilted camera. A side panel changes the flight physics live. In Serbian.">
+<meta name="claude:search" content="Playable prototype of CraftLord, an airplane dogfight game for the keyboard. Fly a biplane against seven bots: drift, boost, grab weapon crates, shoot down an airship, first to 15 wins. Switch between low poly 3D, tilted pixel art and plain 2D views. A side panel changes the flight physics live. In Serbian.">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 </head>
 <body>
@@ -11,13 +11,20 @@
 <div id="title">
   <h1>CraftLord</h1>
   <div class="dock">
+    <p id="result" role="status"></p>
+    <div id="modes" role="group" aria-label="Izgled igre">
+      <button data-mode="poly" aria-pressed="true">Low poly</button>
+      <button data-mode="pixel" aria-pressed="false">Pixel</button>
+      <button data-mode="flat" aria-pressed="false">Čist 2D</button>
+    </div>
     <button id="go" disabled>Učitavam</button>
     <ul class="keys">
       <li><b>A D</b>skretanje</li>
-      <li><b>W S</b>brže, sporije</li>
-      <li><b>SHIFT</b>drift (ili desni klik)</li>
+      <li><b>W S</b>gas, kočnica</li>
+      <li><b>SHIFT</b>drift: brz okret, pusti za ubrzanje</li>
       <li><b>SPACE</b>boost</li>
-      <li><b>E</b>pucanje (ili levi klik)</li>
+      <li><b>E</b>ili klik, pucanje</li>
+      <li><b>V</b>izgled</li>
       <li><b>C</b>kamera</li>
       <li><b>P</b>pauza</li>
       <li><b>M</b>zvuk</li>

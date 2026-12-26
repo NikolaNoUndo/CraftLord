@@ -4,7 +4,16 @@ import { makeRng } from '../sim/rng';
 import { type RGB, hex, noise } from './px';
 
 export interface Prop { kind: string; x: number; y: number }
-export interface GameMap { canvas: HTMLCanvasElement; props: Prop[]; mill: { x: number; y: number }; castle: { x: number; y: number } }
+type Spot = { x: number; y: number };
+/** What covers the ground, one value per 4x4 pixels. */
+export const LAND = { grass: 0, forest: 1, crop: 2, path: 3, water: 4 } as const;
+export interface GameMap {
+  canvas: HTMLCanvasElement;
+  props: Prop[];
+  mill: Spot; bridge: Spot;
+  land: Uint8Array; crop: Uint8Array;
+  height: (x: number, y: number) => number; // hills, used by the 3D view only
+}
 
 const riverX = (y: number) => W * 0.66 + Math.sin(y / 190) * 95 + Math.sin(y / 67 + 1) * 26;
 const roadY = (x: number) => W * 0.47 + Math.sin(x / 230 + 2) * 70 + Math.sin(x / 70) * 12;
@@ -18,6 +27,7 @@ export function buildMap(): GameMap {
   canvas.width = canvas.height = W;
   const ctx = canvas.getContext('2d')!;
   const img = ctx.createImageData(W, W), d = img.data;
+  const land = new Uint8Array((W / 4) ** 2), crop = new Uint8Array((W / 4) ** 2);
   const big = noise(1), mid = noise(2), small = noise(3), wood = noise(4);
   const r = makeRng(99);
   const pal = (...c: string[]) => c.map(hex);
@@ -55,11 +65,12 @@ export function buildMap(): GameMap {
 
   for (let y = 0; y < W; y++) for (let x = 0; x < W; x++) {
     const j = r();
+    let what: number = LAND.grass, field = 0;
     const n = tone(x, y) + (j - 0.5) * 0.06;
     let c: RGB = grass[Math.max(0, Math.min(4, Math.floor((n - 0.18) * 7.5)))];
     if (small(x / 5, y / 3) > 0.86) c = grass[n > 0.5 ? 1 : 0];
     const f = woods(x, y);
-    if (f > 0.52 + (j - 0.5) * 0.05) c = floor[Math.floor(mid(x / 7, y / 7) * 2.99)];
+    if (f > 0.52 + (j - 0.5) * 0.05) { c = floor[Math.floor(mid(x / 7, y / 7) * 2.99)]; what = LAND.forest; }
     else if (f > 0.48 && j > 0.35) c = grass[0];
 
     const near = Math.hypot(x - FIELD.x, y - FIELD.y);
@@ -70,10 +81,12 @@ export function buildMap(): GameMap {
         const e = Math.abs(q.x - x) + Math.abs(q.y - y);
         if (e < a) { b = a; a = e; s = q; } else if (e < b) b = e;
       }
+      what = LAND.grass;
       if (b - a < 5) {
         c = grass[j > 0.6 ? 1 : 0];
         if (b - a < 1.5 && j < 0.045) hedges.push({ kind: 'bush' + Math.floor(r() * 3), x, y });
       } else if (s.t < 0.8) {
+        what = LAND.crop; field = seeds.indexOf(s);
         const k = Math.floor((x * Math.cos(s.a) + y * Math.sin(s.a)) / 2) & 3;
         c = wheat[k === 0 ? 1 : k === 2 && j > 0.3 ? 2 : j < 0.04 ? 3 : 0];
       }
@@ -81,20 +94,24 @@ export function buildMap(): GameMap {
     for (const v of VILLAGES) {
       if (Math.abs(x - v.x) > 75 || Math.abs(y - v.y) > 60) continue;
       const q = Math.hypot((x - v.x) * 0.8, y - v.y) + (mid(x / 12, y / 12) - 0.5) * 40;
+      if (q < 38) what = LAND.path;
       if (q < 38) c = path[j > 0.85 ? 1 : mid(x / 6, y / 5) > 0.6 ? 2 : 0];
     }
     const castlePath = y > CASTLE.y && y < roadY(x) ? Math.abs(x - CASTLE.x - Math.sin(y / 40) * 18) : 99;
     const lane = Math.min(Math.abs(y - roadY(x)), castlePath);
     const road = lane < 7 ? lane + (mid(x / 6, y / 6) - 0.5) * 3 : 99;
+    if (road < 6) what = LAND.path;
     if (road < 5) c = path[road > 3.6 ? 2 : j > 0.9 ? 1 : 0];
     const away = Math.abs(x - riverX(y)) * 0.85;
     const rv = away > 27 ? 99 : away + (mid(x / 14, y / 14) - 0.5) * 9;
     if (rv < 22) {
+      what = LAND.water;
       const onBridge = Math.abs(y - roadY(x)) < 6;
       if (onBridge) c = hex(Math.abs(y - roadY(x)) > 4.6 ? '#2b2a28' : x % 4 === 0 ? '#6d6253' : '#8c8069');
       else c = rv > 20 ? bank : rv > 18.6 ? foam : water[rv > 14 ? 0 : small(x / 5, y / 14) > 0.72 ? 2 : 1];
     }
     if (x < 2 || y < 2 || x > W - 3 || y > W - 3) c = grass[4];
+    if (!((x | y) & 3)) { const q = (y >> 2) * (W >> 2) + (x >> 2); land[q] = what; crop[q] = field; }
     const i = (y * W + x) * 4;
     d[i] = c[0]; d[i + 1] = c[1]; d[i + 2] = c[2]; d[i + 3] = 255;
   }
@@ -139,7 +156,17 @@ export function buildMap(): GameMap {
     for (let q = 0; q < 4; q++) { const sx = x + r() * 22, sy = y + r() * 14; dot(sx, sy, hex('#dcdccb')); dot(sx + 1, sy, hex('#dcdccb')); dot(sx + 2, sy, hex('#39403a')); }
   }
   ctx.putImageData(img, 0, 0);
-  return { canvas, props: clear, mill: MILL, castle: CASTLE };
+  const fade = (v: number, from: number, len: number) => Math.max(0, Math.min(1, (v - from) / len));
+  const height = (x: number, y: number) => {
+    let f = fade(Math.abs(x - riverX(y)), 26, 80) * fade(Math.abs(y - roadY(x)), 12, 70);
+    for (const v of VILLAGES) f *= fade(Math.hypot(x - v.x, y - v.y), 70, 60);
+    f *= fade(Math.hypot(x - CASTLE.x, y - CASTLE.y), 80, 70);
+    f *= 0.25 + 0.75 * fade(Math.hypot(x - FIELD.x, y - FIELD.y), FIELD.r * 0.8, 80);
+    return f * (Math.max(0, big(x / 150 + 3, y / 150) - 0.3) * 38 + mid(x / 40, y / 40) * 5) - (1 - fade(Math.abs(x - riverX(y)), 14, 14)) * 5;
+  };
+  const bridge = { x: W * 0.66, y: 0 };
+  for (let i = 0; i < 30; i++) { bridge.y = roadY(bridge.x); bridge.x = riverX(bridge.y); }
+  return { canvas, props: clear, mill: MILL, bridge, land, crop, height };
 }
 
 /** The dark earth seen on the side of the map. */

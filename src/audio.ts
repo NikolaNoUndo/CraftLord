@@ -41,6 +41,34 @@ export class Sound {
     s.connect(new BiquadFilterNode(this.ctx, { type: 'lowpass', frequency: freq })).connect(new GainNode(this.ctx, { gain: vol })).connect(this.out);
     s.start();
   }
+  // A small looping tune: bass, arpeggio and a tick, sixteen steps to a bar.
+  private step = 0;
+  private next = 0;
+  music(on: boolean) {
+    const c = this.ctx;
+    if (!c || !on || c.state !== 'running') { this.next = 0; return; }
+    if (!this.next) this.next = c.currentTime + 0.05;
+    while (this.next < c.currentTime + 0.12) {
+      const bar = Math.floor(this.step / 16) % 8, s = this.step % 16, root = [0, 0, -4, -4, 3, 3, -2, -5][bar];
+      const hz = (n: number) => 110 * 2 ** (n / 12);
+      if ('x..x..x.x..x..x.'[s] === 'x') this.note('triangle', hz(root - 12), 0.13, 0.5);
+      const arp = [0, 7, 12, 15, 12, 7, 19, 15][s % 8];
+      if (s % 2 === 0 || bar % 4 === 3) this.note('square', hz(root + 12 + arp), 0.08, 0.055);
+      if (s % 4 === 2) this.note('square', 5200, 0.012, 0.04);
+      if (s % 8 === 0) this.note('sine', 62, 0.1, 0.7);
+      this.next += 60 / 138 / 4;
+      this.step++;
+    }
+  }
+  private note(type: OscillatorType, f: number, len: number, vol: number) {
+    const c = this.ctx!, t = this.next, o = new OscillatorNode(c, { type, frequency: f }), g = new GainNode(c, { gain: vol });
+    g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + len);
+    o.connect(g).connect(this.out!); o.start(t); o.stop(t + len);
+  }
+  pick() { this.tone('square', 440, 880, 0.1, 0.4); this.tone('triangle', 660, 1760, 0.22, 0.6); }
+  kick() { this.hiss(0.25, 3200, 0.5); this.tone('sawtooth', 160, 420, 0.18, 0.25); }
+  rocket(vol: number) { this.hiss(0.35, 1500, 0.9 * vol); }
+  fanfare() { this.tone('square', 330, 660, 0.5, 0.4); this.tone('triangle', 495, 990, 0.7, 0.6); }
   shot(vol: number) { this.tone('square', 620, 140, 0.09, 0.35 * vol); }
   hit(vol: number) { this.tone('triangle', 300, 90, 0.12, 0.7 * vol); }
   boom(vol: number) { this.hiss(0.7, 900, 1.6 * vol); this.tone('square', 120, 30, 0.4, 0.5 * vol); }

@@ -2,24 +2,26 @@
 import { DEFAULTS, type Tune, tune } from './sim/config';
 
 const ROWS: [keyof Tune, string, number, number, number][] = [
-  ['cruise', 'Brzina', 60, 400, 5],
-  ['fast', 'Brzina na W', 80, 500, 5],
-  ['slow', 'Brzina na S', 40, 300, 5],
+  ['cruise', 'Brzina', 60, 350, 5],
+  ['fast', 'Brzina na W', 80, 450, 5],
+  ['slow', 'Brzina na S', 40, 250, 5],
   ['accel', 'Ubrzanje', 0.5, 6, 0.1],
   ['turnRate', 'Skretanje', 0.5, 4, 0.05],
-  ['turnResponse', 'Odziv skretanja', 0.5, 12, 0.1],
-  ['grip', 'Držanje pravca', 0.5, 12, 0.25],
-  ['driftRadius', 'Veličina luka u driftu', 80, 800, 10],
-  ['driftAngle', 'Ugao nosa u driftu', 20, 100, 1],
-  ['driftSwing', 'Ulazak u drift', 0.5, 6, 0.1],
-  ['boostSpeed', 'Brzina boosta', 250, 900, 10],
-  ['boostTime', 'Trajanje boosta', 0.2, 3, 0.1],
-  ['boostDelay', 'Čekanje na boost', 0, 8, 0.1],
-  ['fireDelay', 'Čekanje na pucanj', 0.05, 1, 0.01],
+  ['turnResponse', 'Odziv skretanja', 0.5, 14, 0.5],
+  ['grip', 'Držanje pravca', 0.5, 14, 0.5],
+  ['driftRadius', 'Veličina luka u driftu', 50, 500, 5],
+  ['driftAngle', 'Ugao nosa u driftu', 30, 170, 5],
+  ['driftSwing', 'Ulazak u drift', 1, 12, 0.2],
+  ['driftKick', 'Guranje posle drifta', 0, 300, 10],
+  ['boostSpeed', 'Brzina boosta', 200, 800, 10],
+  ['boostTime', 'Trajanje boosta', 0.2, 2, 0.05],
+  ['boostDelay', 'Čekanje na boost', 0, 6, 0.1],
+  ['fireDelay', 'Čekanje na pucanj', 0.05, 0.6, 0.01],
   ['bulletSpeed', 'Brzina metka', 300, 1200, 10],
-  ['bulletLife', 'Domet metka', 0.3, 2, 0.05],
+  ['bulletLife', 'Domet metka', 0.3, 1.5, 0.05],
+  ['assist', 'Pomoć pri nišanjenju', 0, 6, 0.1],
 ];
-const KEY = 'craftlord-tune-2';
+const KEY = 'craftlord-tune-3';
 
 export function setupPanel() {
   const panel = document.getElementById('panel')!, rows = document.getElementById('rows')!, note = document.getElementById('note')!;

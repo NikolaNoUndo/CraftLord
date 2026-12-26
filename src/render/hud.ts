@@ -1,16 +1,19 @@
 // The HUD is drawn on its own low-res canvas, so its pixels match the world.
-import { MAX_HP, WORLD, tune } from '../sim/config';
-import type { Plane, Sim } from '../sim/sim';
-import type { GameScene } from './scene';
-import { LIVERIES } from './sprites';
+import { MAX_HP, WEAPON_TIME, WORLD, ZEP, tune } from '../sim/config';
+import { type Plane, type Sim, angleTo, wrap } from '../sim/sim';
+import { LIVERIES, PICK_COLOR } from './sprites';
+import type { View } from './view';
 
 const INK = '#0c110f', PAPER = '#ece6cf', DIM = '#b9c0ac';
+export const WEAPONS = { gun: 'TOP', triple: 'TROJKA', rapid: 'RAFAL', rocket: 'RAKETE', heal: 'POPRAVKA' };
 
 export class Hud {
   private ctx: CanvasRenderingContext2D;
   private cache = new Map<string, HTMLCanvasElement>();
   private feed: { text: string; color: string; left: number }[] = [];
   private mark = 0;
+  private pain = 0;
+  private big?: { text: string; color: string; left: number };
 
   constructor(private canvas: HTMLCanvasElement) { this.ctx = canvas.getContext('2d')!; }
 
@@ -56,66 +59,102 @@ export class Hud {
     }
   }
 
-  draw(sim: Sim, me: Plane, view: GameScene, dt: number, playing: boolean) {
-    const { canvas, ctx } = this, W = view.width, H = view.height;
-    if (canvas.width !== W || canvas.height !== H) {
-      canvas.width = W; canvas.height = H;
-      canvas.style.width = view.canvas.style.width; canvas.style.height = view.canvas.style.height;
-    }
-    ctx.clearRect(0, 0, W, H);
-    if (!playing) return;
+  /** Big words in the middle of the screen: DUPLO!, CEPELIN!... */
+  shout(text: string, color: string) { this.big = { text, color, left: 1.5 }; }
+  hurt() { this.pain = 0.3; }
+  reset() { this.feed = []; this.big = undefined; }
+  resize(cssW: number, cssH: number, dpr: number) {
+    const w = Math.round(cssW * dpr), h = Math.round(cssH * dpr), px = Math.max(1, Math.round(Math.min(h / 250, w / 330))), c = this.canvas;
+    c.width = Math.ceil(w / px); c.height = Math.ceil(h / px);
+    c.style.width = (c.width * px) / dpr + 'px'; c.style.height = (c.height * px) / dpr + 'px';
+  }
 
-    // Names and arrows for the others.
+  draw(sim: Sim, me: Plane, view: View, dt: number, playing: boolean) {
+    const { canvas, ctx } = this, W = canvas.width, H = canvas.height;
+    ctx.clearRect(0, 0, W, H);
+    ctx.imageSmoothingEnabled = false;
+    if (!playing) return;
+    const at = (x: number, y: number) => { const s = view.project(x, y); return { x: s.x * W, y: s.y * H, behind: s.behind }; };
+    const seen = (s: { x: number; y: number; behind: boolean }) => !s.behind && s.x > 6 && s.x < W - 6 && s.y > 6 && s.y < H - 6;
+
+    if ((this.pain -= dt) > 0) { // red dither round the edge when you are hit
+      ctx.fillStyle = '#e2553d';
+      for (let r = 0; r < 7; r++) for (let i = r % 2; i < Math.max(W, H); i += 2 + (r >> 1)) { ctx.fillRect(i, r, 1, 1); ctx.fillRect(i, H - 1 - r, 1, 1); ctx.fillRect(r, i, 1, 1); ctx.fillRect(W - 1 - r, i, 1, 1); }
+    }
+
+    // Health bars on screen, arrows for whoever is just outside of it.
+    const m = at(me.x, me.y), lost: { d: number; s: ReturnType<typeof at>; col: string; r: number }[] = [];
+    let aim: Plane | undefined, best = 330;
     for (const p of sim.planes) {
       if (p === me || !p.alive) continue;
-      const s = view.project(p.x, p.y), col = LIVERIES[p.id % LIVERIES.length].light;
-      if (!s.behind && s.x > 6 && s.x < W - 6 && s.y > 6 && s.y < H - 6) {
-        if (p.hp < MAX_HP) {
-          const x = Math.round(s.x - 9), y = Math.round(s.y - 26);
-          ctx.fillStyle = INK; ctx.fillRect(x - 1, y - 1, 20, 4);
-          ctx.fillStyle = col; ctx.fillRect(x, y, Math.round((18 * p.hp) / MAX_HP), 2);
-        }
-        continue;
-      }
-      const m = view.project(me.x, me.y);
-      let dx = s.x - m.x, dy = s.y - m.y;
-      if (s.behind) { dx = -dx; dy = -dy; }
-      const cx = W / 2, cy = H / 2, a = Math.atan2(dy, dx), R = Math.min(cx, cy) * 0.8;
-      const ax = cx + Math.cos(a) * R, ay = cy + Math.sin(a) * R, near = Math.hypot(p.x - me.x, p.y - me.y) < 420;
-      const tri = (r: number, c: string) => {
-        ctx.fillStyle = c;
-        for (let u = -r; u <= r; u++) for (let v = -r; v <= r; v++) {
-          const f = u * Math.cos(a) + v * Math.sin(a), q = Math.abs(-u * Math.sin(a) + v * Math.cos(a));
-          if (f > -r * 0.6 && q < (r - f) * 0.55) ctx.fillRect(Math.round(ax + u), Math.round(ay + v), 1, 1);
-        }
-      };
-      tri(near ? 8 : 6, INK); tri(near ? 6 : 4, col);
+      const s = at(p.x, p.y), col = LIVERIES[p.id % LIVERIES.length].light, d = Math.hypot(p.x - me.x, p.y - me.y);
+      if (!seen(s)) { lost.push({ d, s, col, r: d < 300 ? 6 : 4 }); continue; }
+      if (d < best && Math.abs(wrap(angleTo(me, p) - me.h)) < 0.42 && p.shield <= 0) { best = d; aim = p; }
+      if (p.hp < MAX_HP) this.gauge(s.x, s.y - 27, 18, p.hp / MAX_HP, col);
     }
+    const z = sim.zep;
+    if (z.alive) {
+      const s = at(z.x, z.y);
+      if (seen(s)) this.gauge(s.x, s.y - 44, 50, z.hp / ZEP.hp, '#ffc857'); else lost.push({ d: 0, s, col: '#ffc857', r: 8 });
+    }
+    for (const l of lost.sort((a, b) => a.d - b.d).slice(0, 4)) {
+      let dx = l.s.x - m.x, dy = l.s.y - m.y;
+      if (l.s.behind) { dx = -dx; dy = -dy; }
+      this.arrow(W / 2, H / 2, Math.atan2(dy, dx), Math.min(W, H) * 0.42, l.r, l.col);
+    }
+    if (aim && me.alive) { // corners round the plane your bullets will bend to
+      const s = at(aim.x, aim.y), x = Math.round(s.x), y = Math.round(s.y), r = 19 - Math.round(Math.abs(Math.sin(sim.left * 6)) * 2);
+      ctx.fillStyle = this.mark > 0 ? '#ffffff' : '#ffc857';
+      for (const a of [-1, 1]) for (const b of [-1, 1]) { ctx.fillRect(x + a * r - (a > 0 ? 4 : 0), y + b * r, 5, 1); ctx.fillRect(x + a * r, y + b * r - (b > 0 ? 4 : 0), 1, 5); }
+    }
+    this.mark -= dt;
 
     // Own state.
     const y = H - 14;
-    this.text('AVION', 8, y - 28, DIM); this.bar(56, y - 26, MAX_HP, me.alive ? me.hp / MAX_HP : 0, me.hp <= 2 ? '#e2553d' : '#9dbb62');
-    const boost = me.boostLeft > 0 ? me.boostLeft / tune.boostTime : 1 - me.boostWait / tune.boostDelay;
-    this.text('BOOST', 8, y - 14, DIM); this.bar(56, y - 12, 10, boost, me.boostLeft > 0 ? '#eafcff' : boost >= 1 ? '#6fc0cf' : '#47707c');
-    this.text('TOP', 8, y, DIM); this.bar(56, y + 2, 4, 1 - me.fireWait / tune.fireDelay, '#e8b84f');
-    if (me.drifting && me.alive) this.text('DRIFT', W / 2, H - 22, Math.abs(me.slip) > 80 ? '#ffc857' : DIM, 0.5);
+    this.text('AVION', 8, y - 28, DIM); this.bar(56, y - 26, MAX_HP, me.alive ? me.hp / MAX_HP : 0, me.hp <= 3 ? '#e2553d' : '#9dbb62');
+    const boost = me.boostLeft > 0 ? me.boostLeft / tune.boostTime : 1 - me.boostWait / Math.max(0.01, tune.boostDelay);
+    this.text('BOOST', 8, y - 14, DIM); this.bar(56, y - 12, 8, boost, me.boostLeft > 0 ? '#eafcff' : boost >= 1 ? '#6fc0cf' : '#47707c');
+    if (me.weapon === 'gun') { this.text('TOP', 8, y, DIM); this.bar(56, y + 2, 8, 1 - me.fireWait / Math.max(0.01, tune.fireDelay), '#e8b84f'); }
+    else { this.text(WEAPONS[me.weapon], 8, y, PICK_COLOR[me.weapon]); this.bar(66, y + 2, 7, me.weaponLeft / WEAPON_TIME, PICK_COLOR[me.weapon]); }
+    if (me.drifting && me.alive) this.text('DRIFT', W / 2, H - 22, me.driftTime > 0.25 ? '#ffc857' : DIM, 0.5);
 
-    // Score table.
-    [...sim.planes].sort((a, b) => b.kills - a.kills || a.deaths - b.deaths).forEach((p, i) => {
-      const l = LIVERIES[p.id % LIVERIES.length];
-      ctx.fillStyle = INK; ctx.fillRect(8, 9 + i * 11, 7, 7);
-      ctx.fillStyle = l.main; ctx.fillRect(9, 10 + i * 11, 5, 5);
-      this.text(p.name.padEnd(7) + String(p.kills).padStart(2), 19, 6 + i * 11, p === me ? PAPER : DIM);
+    // Clock and score: the best three, and you.
+    const t = Math.ceil(sim.left), low = t <= 20 && t % 2 === 0;
+    this.text(Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'), W / 2, 6, low ? '#e2553d' : PAPER, 0.5);
+    const order = ranking(sim);
+    let row = 0;
+    order.forEach((p, i) => {
+      if (i > 2 && p !== me) return;
+      const l = LIVERIES[p.id % LIVERIES.length], q = 9 + row++ * 11;
+      ctx.fillStyle = INK; ctx.fillRect(8, q, 7, 7);
+      ctx.fillStyle = l.main; ctx.fillRect(9, q + 1, 5, 5);
+      this.text((i + 1) + ' ' + p.name.padEnd(6) + String(p.score).padStart(3), 19, q - 3, p === me ? PAPER : DIM);
     });
     this.feed.forEach((f, i) => { f.left -= dt; if (f.left > 0) this.text(f.text, W - 8, 6 + i * 11, f.color, 1); });
 
-    if (!me.alive) this.text('OBOREN! ' + Math.ceil(me.respawn), W / 2, H * 0.4, '#ffc857', 0.5);
-    else if (me.x < 0 || me.y < 0 || me.x > WORLD || me.y > WORLD) this.text('VETAR TE VRAĆA', W / 2, H * 0.22, '#ffc857', 0.5);
+    if (!me.alive) this.text('OBOREN! ' + Math.max(1, Math.ceil(me.respawn)), W / 2, H * 0.4, '#ffc857', 0.5);
+    else if (me.x < 0 || me.y < 0 || me.x > WORLD || me.y > WORLD) this.text('VETAR TE VRAĆA', W / 2, H * 0.3, '#ffc857', 0.5);
+    if (this.big && (this.big.left -= dt) > 0) {
+      const g = this.glyphs(this.big.text, this.big.color), pop = this.big.left > 1.4 ? 3 : 2;
+      ctx.drawImage(g, Math.round(W / 2 - (g.width * pop) / 2), Math.round(H * 0.2 - 6 * pop), g.width * pop, g.height * pop);
+    }
+  }
 
-    if ((this.mark -= dt) > 0) {
-      const m = view.project(me.x + Math.sin(me.h) * 60, me.y - Math.cos(me.h) * 60);
-      ctx.fillStyle = PAPER;
-      for (const [a, b] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) for (let i = 3; i < 6; i++) ctx.fillRect(Math.round(m.x + a * i), Math.round(m.y + b * i), 1, 1);
+  private gauge(x: number, y: number, w: number, v: number, col: string) {
+    const c = this.ctx; x = Math.round(x - w / 2); y = Math.round(y);
+    c.fillStyle = INK; c.fillRect(x - 1, y - 1, w + 2, 4);
+    c.fillStyle = col; c.fillRect(x, y, Math.max(1, Math.round(w * v)), 2);
+  }
+  private arrow(cx: number, cy: number, a: number, R: number, size: number, col: string) {
+    const ax = cx + Math.cos(a) * R, ay = cy + Math.sin(a) * R;
+    for (const [r, c] of [[size + 2, INK], [size, col]] as [number, string][]) {
+      this.ctx.fillStyle = c;
+      for (let u = -r; u <= r; u++) for (let v = -r; v <= r; v++) {
+        const f = u * Math.cos(a) + v * Math.sin(a), q = Math.abs(-u * Math.sin(a) + v * Math.cos(a));
+        if (f > -r * 0.6 && q < (r - f) * 0.55) this.ctx.fillRect(Math.round(ax + u), Math.round(ay + v), 1, 1);
+      }
     }
   }
 }
+
+export const ranking = (sim: Sim) => [...sim.planes].sort((a, b) => b.score - a.score || a.deaths - b.deaths);
