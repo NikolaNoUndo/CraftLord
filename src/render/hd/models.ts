@@ -2,6 +2,7 @@
 // with faces and robot pilots, the airship, balloons with crates, the village.
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
+import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { ZEP } from '../../sim/config';
 import type { PickupKind } from '../../sim/sim';
 import { noise } from '../px';
@@ -13,35 +14,81 @@ const cyl = (a: number, b: number, h: number, seg = 20) => new THREE.CylinderGeo
 const orb = (r: number, seg = 18) => new THREE.SphereGeometry(r, seg, Math.round(seg * 0.7));
 
 // ---- nature ----------------------------------------------------------------
+// Plants are painted in neutral light and dark; every single one gets its own
+// colour. `puff` is the true surface direction (its edges dissolve into leaves)
+// and how much the plant moves in the wind.
+function plant(...parts: { g: THREE.BufferGeometry; soft?: number; wind?: number }[]) {
+  return mergeVertices(model(...parts.map(({ g, soft = 0, wind = 1 }) => {
+    const n = g.attributes.normal.count, a = new Float32Array(n * 4), own = g.attributes.own;
+    for (let i = 0; i < n; i++) a.set(soft && own ? [own.getX(i), own.getY(i), own.getZ(i), wind] : [0, 0, 0, wind], i * 4);
+    g.deleteAttribute('own'); g.setAttribute('puff', new THREE.BufferAttribute(a, 4));
+    return g;
+  })), 1e-3);
+}
+const SHADE = new THREE.Color(0.17, 0.27, 0.3), LIT = new THREE.Color(1.12, 1.06, 0.86);
 /** A crown of several puffs. Normals point away from the middle, so the light
  *  rolls over the whole tree as if it were soft. */
-function crown(puffs: [number, number, number, number][], dark: string, light: string, seed: number, detail = 1) {
-  const rnd = noise(seed), a = lin(dark), b = lin(light), mid = new THREE.Vector3(), low = Math.min(...puffs.map((p) => p[1] - p[3])), top = Math.max(...puffs.map((p) => p[1] + p[3]));
+function crown(puffs: [number, number, number, number][], seed: number, detail = 1, dark = SHADE, light = LIT, lumpy = 0.3) {
+  const rnd = noise(seed), mid = new THREE.Vector3(), low = Math.min(...puffs.map((p) => p[1] - p[3])), top = Math.max(...puffs.map((p) => p[1] + p[3]));
   for (const p of puffs) mid.add(new THREE.Vector3(p[0], p[1], p[2]).multiplyScalar(1 / puffs.length));
-  return puffs.map(([x, y, z, r]) => {
-    const g = new THREE.IcosahedronGeometry(1, detail), pos = g.attributes.position, nor = g.attributes.normal, v = new THREE.Vector3(), n = new THREE.Vector3();
+  return puffs.map(([x, y, z, r], self) => {
+    // Planes only look down: faces below, or hidden in another puff, are left out.
+    const whole = new THREE.IcosahedronGeometry(1, detail), all = whole.attributes.position.array, keep: number[] = [];
+    for (let i = 0; i < all.length; i += 9) {
+      const corner = [0, 3, 6].map((k) => [all[i + k] * r + x, all[i + k + 1] * r * 0.92 + y, all[i + k + 2] * r + z]);
+      if (all[i + 1] + all[i + 4] + all[i + 7] < -1.7 || puffs.some((o, k) => k !== self && corner.every((c) => Math.hypot(c[0] - o[0], c[1] - o[1], c[2] - o[2]) < o[3] * 0.78))) continue;
+      for (let k = 0; k < 9; k++) keep.push(all[i + k]);
+    }
+    const g = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(keep, 3)).setAttribute('normal', new THREE.Float32BufferAttribute(keep, 3)), pos = g.attributes.position, nor = g.attributes.normal, v = new THREE.Vector3(), n = new THREE.Vector3(), own = new Float32Array(pos.count * 3);
     for (let i = 0; i < pos.count; i++) {
-      v.fromBufferAttribute(pos, i);
+      v.fromBufferAttribute(pos, i).toArray(own, i * 3);
       n.copy(v);
-      v.multiplyScalar(r * (0.86 + 0.3 * rnd(v.x * 2.3 + 9 + x, v.y * 2.3 + v.z * 1.9 + 9 + y)));
+      v.multiplyScalar(r * (1.01 - lumpy / 2 + lumpy * rnd(v.x * 2.3 + 9 + x, v.y * 2.3 + v.z * 1.9 + 9 + y)));
       pos.setXYZ(i, v.x, v.y * 0.92, v.z);
-      n.multiplyScalar(0.55).add(new THREE.Vector3(v.x + x - mid.x, v.y + y - mid.y + 2, v.z + z - mid.z).normalize()).normalize();
+      n.multiplyScalar(0.6).add(new THREE.Vector3(v.x + x - mid.x, v.y + y - mid.y + 2, v.z + z - mid.z).normalize()).normalize();
       nor.setXYZ(i, n.x, n.y, n.z);
     }
-    return part(g, (p) => new THREE.Color().lerpColors(a, b, Math.min(1, Math.max(0, ((p.y + y - low) / (top - low)) * 1.15 - 0.1))), [x, y, z]);
+    // Darker low down and where puffs meet inside the crown.
+    const out = part(g, (p) => { const deep = Math.min(1, Math.hypot(p.x + x - mid.x, p.y + y - mid.y, p.z + z - mid.z) / (r * 1.25)); return new THREE.Color().lerpColors(dark, light, Math.min(1, Math.max(0, (((p.y + y - low) / (top - low)) * 1.15 - 0.12) * (0.45 + 0.55 * deep)))); }, [x, y, z]);
+    return out.setAttribute('own', new THREE.BufferAttribute(own, 3));
   });
 }
-export function nature(): Record<string, THREE.BufferGeometry> {
-  const trunk = part(cyl(0.9, 1.5, 9, 7), '#6b4d38', [0, 3.5, 0]);
-  const oak = (d: string, l: string, k: number) => model(trunk.clone(), ...crown([[0, 11, 0, 7], [4.6, 13, 1.5, 4.6], [-4.4, 12.4, -1, 4.8], [0.5 + k, 17, -1, 4.8], [-0.5, 12, 4.4, 4.2]], d, l, 40 + k));
-  const pine = (d: string, l: string, k: number) => model(part(cyl(0.8, 1.3, 6, 6), '#5d4434', [0, 2, 0]), ...[[7, 6.6, 9], [12, 5.2, 8.6], [17, 3.8, 8], [21.6, 2.4, 6.4]].map(([y, r, h], i) =>
-    part(new THREE.ConeGeometry(r, h, 11, 1, true), (p) => new THREE.Color().lerpColors(lin(d), lin(l), 0.25 + i * 0.16 + (p.y > 0 ? 0.25 : 0)), [Math.sin(i * 2 + k) * 0.5, y, Math.cos(i * 2) * 0.5], [0.04 * i, i * 0.9, 0])));
+/** One layer of a pine: a skirt with drooping points. */
+function skirt(y: number, r: number, h: number, turn: number, tone: number, seg = 18) {
+  const pos: number[] = [], nor: number[] = [], col: number[] = [], ring = (i: number, k: number) => {
+    const a = (i / seg) * Math.PI * 2 + turn, tip = i % 2 ? 1 : 0, q = [0.02, 0.5, tip ? 1.1 : 0.84][k] * r, up = [h, h * 0.34, tip ? -h * 0.16 : h * 0.03][k], lit = [0.42, 0.62, tip ? 1.12 : 0.55][k] * tone;
+    pos.push(Math.cos(a) * q, y + up, Math.sin(a) * q);
+    const n = new THREE.Vector3(Math.cos(a), [1.2, 0.75, tip ? 0.95 : 0.4][k], Math.sin(a)).normalize(); nor.push(n.x, n.y, n.z);
+    col.push(0.2 + 0.78 * lit, 0.27 + 0.76 * lit, 0.3 + 0.6 * lit);
+  };
+  for (let i = 0; i < seg; i++) for (const [p, k] of [[1, 0], [0, 1], [0, 0], [1, 1], [0, 1], [1, 0], [1, 1], [0, 2], [0, 1], [1, 2], [0, 2], [1, 1]]) ring((i + p) % seg, k);
+  const g = new THREE.BufferGeometry();
+  for (const [n, a] of [['position', pos], ['normal', nor], ['color', col]] as const) g.setAttribute(n, new THREE.Float32BufferAttribute(a, 3));
+  return { g };
+}
+/** Every kind up close and, where it pays off, a lighter one for the distance. */
+export function nature(): Record<string, [THREE.BufferGeometry, THREE.BufferGeometry?]> {
+  const bark = new THREE.Color(0.62, 0.3, 0.22), birch = new THREE.Color(1.9, 1.35, 1.7), stem = (a: number, b: number, h: number, c = bark) => ({ g: part(cyl(a, b, h, 6), (p) => c.clone().multiplyScalar(0.7 + (p.y / h) * 0.5), [0, h / 2 - 1.5, 0]), wind: 0 });
+  const tree = (seed: number, puffs: [number, number, number, number][], far: [number, number, number, number][], trunk = stem(0.9, 1.7, 10)): [THREE.BufferGeometry, THREE.BufferGeometry] =>
+    [plant(trunk, ...crown(puffs, seed).map((g) => ({ g, soft: 1 }))), plant(...crown(far.map(([x, y, z, r]) => [x, y, z, r * 1.1]), seed, 0).map((g) => ({ g, soft: 1 })))];
+  const pine = (tiers: [number, number, number][], k: number): [THREE.BufferGeometry, THREE.BufferGeometry] => {
+    const all = (list: typeof tiers, seg: number) => list.map(([y, r, h], i) => skirt(y, r, h, i * 1.1 + k, 0.7 + (0.5 * i) / list.length, seg));
+    return [plant(stem(0.7, 1.3, 7), ...all(tiers, 16)), plant(...all(tiers.filter((_, i) => i % 2 === 0).map(([y, r, h]) => [y, r * 1.04, h * 1.45]), 8))];
+  };
+  const stone = (seed: number, puffs: [number, number, number, number][]) => plant(...crown(puffs, seed, 1, new THREE.Color(0.38, 0.4, 0.44), new THREE.Color(1.1, 1.08, 1), 0.5).map((g) => ({ g, wind: 0 })));
+  const blade = (i: number) => { const a = i * 2.4, r = 0.5 + (i % 4) * 0.6, h = 4.4 + (i % 3) * 1.5; return { g: part(new THREE.ConeGeometry(0.34, h, 3), (p) => new THREE.Color().lerpColors(new THREE.Color(0.35, 0.42, 0.35), LIT, p.y / h + 0.5), [Math.cos(a) * r, h / 2 - 0.6, Math.sin(a) * r], [Math.sin(a) * 0.24, 0, -Math.cos(a) * 0.24]), wind: 2.4 }; };
+  const tail = (i: number) => ({ g: part(new THREE.CapsuleGeometry(0.42, 1.3, 2, 5), () => new THREE.Color(1.1, 0.42, 0.3), [Math.cos(i * 2.1) * 1.1, 6.3 + i * 0.5, Math.sin(i * 2.1) * 1.1]), wind: 2.4 });
+  const bale = (a: number, b: number, w: number, c: string) => ({ g: part(cyl(a, b, w, 20), c, [0, 3.2, 0], [0, 0.4, 1.57]), wind: 0 });
   return {
-    tree0: oak('#1f4a2c', '#6fa24a', 0), tree1: oak('#2c5426', '#9dbb52', 1), tree2: oak('#1c4a3a', '#5a9a63', 2), rust: oak('#7a3a1c', '#e59a45', 3),
-    pine0: pine('#173c30', '#4c8a5c', 0), pine1: pine('#1a4238', '#5b9a72', 2),
-    bush: model(...crown([[0, 2, 0, 4], [3.6, 1.6, 1, 2.8], [-3, 1.6, -1.4, 2.9]], '#2a5429', '#8fb254', 50)),
-    rock: model(...crown([[0, 1.4, 0, 4.4], [3.6, 0.8, 1.6, 2.5]], '#5f625e', '#c5c3b6', 51)),
-    hay: model(part(cyl(3.6, 3.6, 5.6, 24), '#dcae55', [0, 3.4, 0], [0, 0.4, 1.57]), part(cyl(2.7, 2.7, 5.8, 20), '#b98638', [0, 3.4, 0], [0, 0.4, 1.57]), part(cyl(1.4, 1.4, 6, 16), '#dcae55', [0, 3.4, 0], [0, 0.4, 1.57])),
+    tree0: tree(40, [[0, 11.4, 0, 7], [5, 12.6, 1.8, 4.6], [-4.7, 12.4, -1.4, 4.9], [0.8, 17, -1, 5], [-0.8, 11.8, 5, 4.4], [1.5, 11.6, -5, 4.4]], [[0, 11.6, 0, 8.2], [0.8, 16.8, -0.6, 5.4], [4.2, 11.6, 3.4, 5], [-4.4, 12, -2.4, 5.2]]),
+    tree1: tree(41, [[-3.4, 10.4, 0.6, 6], [4.2, 11.6, -1, 6], [0.6, 14.6, 1.2, 5.4], [-6.6, 12.4, -2.6, 3.9], [2.4, 10, 5.2, 4.4], [7.6, 13.6, 1.4, 3.5]], [[-3.6, 11, 0.2, 6.8], [4.4, 12, 0.4, 6.6], [0.6, 14.4, 1.4, 5.4]]),
+    tree2: tree(42, [[0, 9.4, 0, 5.8], [1.2, 14.8, 0.8, 5.2], [-0.8, 20, -0.4, 4.2], [0.4, 24, 0.2, 2.8], [-3.2, 12.4, 2, 3.7]], [[0, 10, 0, 6.2], [0.6, 16, 0.4, 5.5], [-0.3, 21.6, 0, 4]]),
+    tree3: tree(43, [[0.4, 13, 0, 4.9], [-2.6, 16.6, 1.4, 3.8], [2.6, 17.4, -1.2, 3.7], [0, 20.8, 0.4, 3.5]], [[0, 14, 0, 5.2], [0.2, 19, 0.2, 4.6]], stem(0.55, 0.95, 13, birch)),
+    pine0: pine([[4, 7.4, 8.4], [8.6, 6.3, 7.8], [13, 5.1, 7.2], [17.2, 3.8, 6.6], [21, 2.5, 6.4]], 0), pine1: pine([[4.4, 5.4, 9], [10, 4.7, 8.6], [15.6, 3.8, 8.2], [21, 2.7, 8.4]], 2),
+    bush: [plant(...crown([[0, 1.8, 0, 3.8], [3.4, 1.4, 1, 2.7], [-2.9, 1.5, -1.4, 2.9]], 50).map((g) => ({ g, soft: 1 }))), plant(...crown([[0, 1.8, 0, 4.2], [3.4, 1.4, 1, 3], [-2.9, 1.5, -1.4, 3.2]], 50, 0).map((g) => ({ g, soft: 1 })))],
+    rock: [stone(51, [[0, 1.2, 0, 4.2], [3.7, 0.5, 1.7, 2.3]])], stone: [stone(52, [[0, 0.5, 0, 2], [2.9, 0.2, 1.3, 1.2], [-1.6, 0.1, 2.4, 0.9]])],
+    hay: [plant(bale(3.4, 3.4, 5.2, '#dcae55'), bale(2.6, 2.6, 5.4, '#b98638'), bale(1.4, 1.4, 5.6, '#dcae55'))],
+    reed: [plant(...Array.from({ length: 11 }, (_, i) => blade(i)), ...[0, 1, 2].map(tail))],
   };
 }
 

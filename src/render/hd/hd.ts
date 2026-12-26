@@ -8,14 +8,15 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { WORLD } from '../../sim/config';
 import { PICKUPS, type PickupKind, type Plane, type Sim } from '../../sim/sim';
-import { type GameMap, LAND } from '../map';
+import type { GameMap } from '../map';
 import { noise } from '../px';
 import { FIRE, JET, MAXP, SPARK, TRAIL, View } from '../view';
+import { grow } from './green';
 import { GLSL, L, SUN, dress, lin, model, part, uniforms } from './kit';
-import { type Craft, airship, balloon, buildings, cloud, craft, crateBox, crateMaterial, nature, sails, wave } from './models';
+import { type Craft, airship, balloon, buildings, cloud, craft, crateBox, crateMaterial, sails, wave } from './models';
+import { type Land, makeLand } from './land';
 
-const CHUNK = WORLD / 6; // props are grouped, so what is off screen costs nothing
-const WATER = -2.4;
+const CHUNK = 320; // props are grouped, so what is off screen costs nothing
 
 export class HdView extends View {
   protected rows = 1300; // full resolution; very dense screens use half
@@ -37,6 +38,7 @@ export class HdView extends View {
   private cloth = dress(new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: 0.5, clearcoat: 0.4 }), { key: 'cloth', clouds: false });
   private zep = airship();
   private zepFlash = 0;
+  private land!: Land;
   // Quality adapts to the computer: 1 = full resolution.
   private scale = 1;
   private frameTime = 1 / 60;
@@ -139,80 +141,9 @@ export class HdView extends View {
   }
 
   // ---- land -----------------------------------------------------------------
-  /** Soft masks: how much forest, path, water and crop there is at each spot. */
-  private masks(map: GameMap) {
-    const N = WORLD >> 2, out = new Uint8Array(N * N * 4), kinds = [LAND.forest, LAND.path, LAND.water, LAND.crop];
-    const chan = kinds.map((k) => {
-      let a = Float32Array.from(map.land, (v) => (v === k ? 1 : 0));
-      const pass = (dx: number, dy: number) => { const b = new Float32Array(a.length); for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { let s = 0; for (let t = -2; t <= 2; t++) s += a[Math.min(N - 1, Math.max(0, y + t * dy)) * N + Math.min(N - 1, Math.max(0, x + t * dx))]; b[y * N + x] = s / 5; } a = b; };
-      for (let r = 0; r < 2; r++) { pass(1, 0); pass(0, 1); }
-      return a;
-    });
-    for (let i = 0; i < N * N; i++) for (let c = 0; c < 4; c++) out[i * 4 + c] = Math.round(chan[c][i] * 255);
-    // Colour and ploughing direction of every field, spread a little past its edge.
-    const crop = map.crop.slice();
-    for (let r = 0; r < 4; r++) { const b = crop.slice(); for (let y = 1; y < N - 1; y++) for (let x = 1; x < N - 1; x++) { const i = y * N + x; if (!b[i]) crop[i] = b[i - 1] || b[i + 1] || b[i - N] || b[i + N]; } }
-    const tones = ['#d9a640', '#c98f38', '#b9b44a', '#e3bd62', '#9a78b4', '#7f9a45', '#d07f4a'].map((h) => new THREE.Color(h)), fields = new Uint8Array(N * N * 4);
-    for (let i = 0; i < N * N; i++) { const t = tones[(crop[i] * 5) % 7]; fields.set([t.r * 255, t.g * 255, t.b * 255, crop[i] % 2 ? 255 : 0], i * 4); }
-    const tex = (d: Uint8Array<ArrayBuffer>, smooth: boolean) => { const t = new THREE.DataTexture(d, N, N); t.magFilter = smooth ? THREE.LinearFilter : THREE.NearestFilter; t.minFilter = t.magFilter; t.needsUpdate = true; return t; };
-    const water = (x: number, y: number) => { const u = Math.min(N - 1.001, Math.max(0, x / 4 - 0.5)), v = Math.min(N - 1.001, Math.max(0, y / 4 - 0.5)), i = Math.floor(u), j = Math.floor(v), a = u - i, b = v - j, w = chan[2]; return (w[j * N + i] * (1 - a) + w[j * N + i + 1] * a) * (1 - b) + (w[(j + 1) * N + i] * (1 - a) + w[(j + 1) * N + i + 1] * a) * b; };
-    return { mask: { value: tex(out, true) }, fields: { value: tex(fields, false) }, water };
-  }
-
   private addLand(map: GameMap) {
-    const { mask, fields, water } = this.masks(map), N = 240, S = WORLD / N, pos: number[] = [], idx: number[] = [];
-    const step = (v: number, a: number, b: number) => { const t = Math.min(1, Math.max(0, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
-    for (let j = 0; j <= N; j++) for (let i = 0; i <= N; i++) { const x = i * S, y = j * S, w = water(x, y); pos.push(x, map.height(x, y) * 1.15 * (1 - w) - step(w, 0.22, 0.75) * 7, y); }
-    for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { const a = j * (N + 1) + i, d = a + N + 1; idx.push(a, d, a + 1, a + 1, d, d + 1); }
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals();
-    const ground = new THREE.Mesh(g, dress(new THREE.MeshStandardMaterial({ roughness: 1, envMapIntensity: 0.25 }), {
-      key: 'land', uniforms: { mask, fields }, head: 'uniform sampler2D mask,fields;',
-      color: `
-        vec2 w=wp.xz; float far=smoothstep(250.,900.,length(wv));
-        float a1=fbm(w/85.), a2=fbm(w/19.+3.), a3=vn(w/3.1), a4=vn(w/1.15);
-        vec4 m=texture2D(mask,(w+(vec2(vn(w/7.),vn(w/7.+31.))-.5)*7.)/${WORLD.toFixed(1)});
-        vec3 c=mix(${L('#4f7a2f')},${L('#87a543')},smoothstep(.25,.75,a1));
-        c=mix(c,${L('#b3b558')},smoothstep(.55,.8,a2)*.55);
-        c=mix(c,${L('#3c6a2f')},smoothstep(.5,.25,a2)*.5);
-        float wind=vn(vec2(w.x*.02+uTime*.35,w.y*.045)); c*=1.+(wind-.5)*.12;
-        c*=mix(.8+.28*a3+.16*a4,1.02,far*.7);
-        float bloom1=step(.986,h21(floor(w/1.7)))*smoothstep(.5,.62,vn(w/60.+9.)); c=mix(c,mix(${L('#fff3cf')},${L('#f2a0b4')},step(.5,h21(floor(w/64.)))),bloom1*(1.-far)*.85);
-        float forest=smoothstep(.3,.62,m.r); c=mix(c,mix(${L('#1f3a1f')},${L('#3d5a2a')},a3),forest*.92);
-        vec4 fl=texture2D(fields,w/${WORLD.toFixed(1)}); vec3 fc=pow(fl.rgb,vec3(2.2));
-        float ph=(fl.a>.5?w.x:w.y)*1.25+(a2-.5)*1.4, fw=fwidth(ph), rowsv=mix(.5+.5*sin(ph),.5,smoothstep(.8,2.6,fw));
-        fc*=.62+.6*rowsv; fc*=.88+.24*a2; fc=mix(fc,fc*vec3(.8,.95,.7),smoothstep(.6,.8,a1)*.5);
-        float crop=smoothstep(.42,.56,m.a); c=mix(c,${L('#53672c')},smoothstep(.2,.42,m.a)*.7); c=mix(c,fc,crop);
-        float pth=smoothstep(.36,.56,m.g); vec3 pc=mix(${L('#9a7a52')},${L('#c9a878')},a2*.7+a3*.3); pc*=.88+.2*a4;
-        c=mix(c,${L('#77753c')},smoothstep(.16,.4,m.g)*.6); c=mix(c,pc,pth);
-        float shore=smoothstep(.1,.3,m.b+(a2-.5)*.08); c=mix(c,mix(${L('#cdb27c')},${L('#b0935f')},a3),shore); c=mix(c,${L('#4b4a35')},smoothstep(.36,.6,m.b));
-        diffuseColor.rgb=c;`,
-      normal: `vec2 q=wp.xz/2.6; float e=.35, b0=vn(q)+.6*vn(q*2.7), bx=vn(q+vec2(e,0.))+.6*vn((q+vec2(e,0.))*2.7), bz=vn(q+vec2(0.,e))+.6*vn((q+vec2(0.,e))*2.7);
-        vec2 bump=vec2(b0-bx,b0-bz)*(.55-.4*pth)*(1.-far*.8); bump+=(fl.a>.5?vec2(1.,0.):vec2(0.,1.))*cos(ph)*-.35*crop*(1.-smoothstep(.8,2.2,fw));
-        normal=normalize(normal+(viewMatrix*vec4(bump.x,0.,bump.y,0.)).xyz);`,
-    }));
-    ground.receiveShadow = true;
-    this.scene.add(ground);
-
-    const sea = new THREE.Mesh(new THREE.PlaneGeometry(WORLD, WORLD).rotateX(-Math.PI / 2), new THREE.ShaderMaterial({
-      uniforms: { ...uniforms, mask }, transparent: true,
-      vertexShader: `varying vec3 wp; void main(){ vec4 p=modelMatrix*vec4(position,1.); wp=p.xyz; gl_Position=projectionMatrix*viewMatrix*p; }`,
-      fragmentShader: `${GLSL} uniform sampler2D mask; varying vec3 wp;
-        float hgt(vec2 p){ return vn(p*.16+vec2(uTime*.35,uTime*.9))*.6+vn(p*.37-vec2(uTime*.5,-uTime*1.1))*.3+vn(p*.9+uTime*1.3)*.12; }
-        void main(){ float m=texture2D(mask,wp.xz/${WORLD.toFixed(1)}).b; if(m<.2)discard;
-          vec3 wv=wp-cameraPosition, v=normalize(wv); vec2 p=wp.xz; float e=.7,h=hgt(p);
-          vec3 n=normalize(vec3((h-hgt(p+vec2(e,0.)))*1.1,1.,(h-hgt(p+vec2(0.,e)))*1.1));
-          float deep=smoothstep(.34,.85,m), f=.04+.96*pow(1.-max(dot(-v,n),0.),5.), s=shade(p);
-          vec3 c=mix(${L('#5fb8b0')},${L('#12608a')},deep)*(.55+.55*s);
-          c=mix(c,sky(reflect(v,n)),clamp(f*1.4+.12,0.,1.));
-          c+=${L('#ffe9c4')}*pow(max(dot(reflect(v,n),uSun),0.),260.)*9.*s;
-          float foam=smoothstep(.07,.0,abs(m-.40-.03*sin(uTime*1.3+vn(p*.2)*6.)))*smoothstep(.35,.7,vn(p*.7+uTime*.4)); c=mix(c,vec3(.95),foam*.75);
-          c+=vec3(.5)*smoothstep(.80,.9,vn(vec2(p.x*.55,p.y*.12-uTime*1.6)))*deep*.25;
-          float fd=length(wv)*uHaze; c=mix(c,sky(v),(1.-exp(-fd*fd*fd*1.6))*.9);
-          gl_FragColor=vec4(c,smoothstep(.24,.42,m)*.96); }`,
-    }));
-    sea.position.set(WORLD / 2, WATER, WORLD / 2);
-    this.scene.add(sea);
+    this.land = makeLand(map);
+    this.scene.add(...this.land.meshes);
 
     const rb = (w: number, h: number, d: number) => new RoundedBoxGeometry(w, h, d, 2, 0.35), parts: THREE.BufferGeometry[] = [];
     for (let k = -14; k <= 14; k++) parts.push(part(rb(2.5, 1.2, 17), k % 2 ? '#a97a50' : '#bd8d60', [k * 2.6, 4.4 - (k * k) * 0.017, 0]));
@@ -225,29 +156,25 @@ export class HdView extends View {
   }
 
   private addProps(map: GameMap) {
-    const green = nature(), built = buildings(), rnd = noise(31), m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), tint = new THREE.Color();
-    const leaf = dress(new THREE.MeshLambertMaterial({ vertexColors: true }), {
-      key: 'leaf',
-      vertex: `vec3 ip=vec3(instanceMatrix[3]); float sway=smoothstep(3.,22.,position.y); transformed.xz+=sway*vec2(sin(uTime*1.5+ip.x*.04+ip.z*.03),cos(uTime*1.2+ip.z*.05))*.75+sway*sin(uTime*4.+position.y+ip.x)*.12;`,
-      color: `float lf=vn(wp.xz*1.5+wp.y*1.1)*.6+vn(wp.xz*3.4-wp.y*2.6)*.4; diffuseColor.rgb*=mix(.62+.76*lf,1.,smoothstep(420.,1000.,length(wv)));`,
-    });
+    const built = buildings(), rnd = noise(31), m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), tint = new THREE.Color();
+    this.scene.add(...grow(map, this.land));
     const wall = dress(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82, envMapIntensity: 0.5 }), { key: 'house', color: `diffuseColor.rgb*=.92+.16*vn(wp.xz*1.3+wp.y*2.);` });
     const lamp = new THREE.MeshBasicMaterial({ vertexColors: true, color: new THREE.Color(2.1, 2.1, 2.1) });
     const lists = new Map<string, { kind: string; at: THREE.Matrix4[]; tone: number[] }>();
     map.props.forEach((p, i) => {
       const r = rnd(i * 1.37, i * 0.73), wood = /tree|pine|rust/.test(p.kind), luck = Math.sin(i * 127.1 + 3.7) * 43758.5453, u = luck - Math.floor(luck);
-      if (wood && u > 0.5) return;
+      if (wood || /bush|rock|hay/.test(p.kind)) return; // see green.ts
       const kind = p.kind.startsWith('tree') ? 'tree' + (i % 3) : p.kind.replace(/^(rust|bush|rock)\d/, '$1'), fixed = /castle|church|windmill/.test(kind);
       const s = wood ? 0.8 + u * 0.95 : /bush|rock|hay/.test(kind) ? 0.75 + r * 0.6 : 1;
       q.setFromAxisAngle(up, fixed ? 0 : /house|ruin/.test(kind) ? Math.round(r * 40) * 0.39 : u * 40);
-      m.compose(new THREE.Vector3(p.x, map.height(p.x, p.y) * 1.15 - 0.4, p.y), q, new THREE.Vector3(s, s * (0.9 + r * 0.25), s));
+      m.compose(new THREE.Vector3(p.x, this.land.height(p.x, p.y) - 0.4, p.y), q, new THREE.Vector3(s, s * (0.9 + r * 0.25), s));
       const key = kind + Math.floor(p.x / CHUNK) + '_' + Math.floor(p.y / CHUNK);
       let l = lists.get(key);
       if (!l) lists.set(key, (l = { kind, at: [], tone: [] }));
       l.at.push(m.clone()); l.tone.push(fixed ? 1 : 0.86 + u * 0.36);
     });
     for (const l of lists.values()) {
-      const b = built[l.kind], layers: [THREE.BufferGeometry, THREE.Material, boolean][] = b ? [[b.solid, wall, true], [b.glow, lamp, false]] : [[green[l.kind], leaf, true]];
+      const b = built[l.kind], layers: [THREE.BufferGeometry, THREE.Material, boolean][] = [[b.solid, wall, true], [b.glow, lamp, false]];
       for (const [geo, mat, solid] of layers) {
         const mesh = new THREE.InstancedMesh(geo, mat, l.at.length);
         l.at.forEach((x, i) => { mesh.setMatrixAt(i, x); mesh.setColorAt(i, tint.setRGB(l.tone[i], l.tone[i] * (b ? 1 : 0.98), l.tone[i] * (b ? 1 : 0.9))); });

@@ -72,7 +72,7 @@ function paintNoise() {
     const fx = Math.round((rnd(k, 1) - 0.5) * 22), fy = Math.round(3 + rnd(k, 2) * 15) * (rnd(k, 3) > 0.25 ? 1 : -1), ph = Math.floor(rnd(k, 4) * G), a = 1 / Math.hypot(fx, fy) ** 1.1;
     for (let y = 0; y < G; y++) for (let x = 0; x < G; x++) wave[y * G + x] += a * sin[(((fx * x + fy * y + ph) % G) + G) % G];
   }
-  return { mid, grain: { value: picture([soft, mid, fine, dots]) }, relief: { value: picture([...slope(rough, 3.2), ...slope(even(wave), 5)]) } };
+  return { soft, grain: { value: picture([soft, mid, fine, dots]) }, relief: { value: picture([...slope(rough, 3.2), ...slope(even(wave), 5)]) } };
 }
 
 // ---- shapes of the land -------------------------------------------------------
@@ -116,8 +116,8 @@ function course(map: GameMap): Bend[] {
     let s = 0, n = 0;
     for (let t = -34; t <= 34; t++) { const w = Math.exp(-((t / 12.5) ** 2)); s += mid[clamp(Math.round(y / 4) + t, 0, N - 1)] * w; n += w; }
     const free = 1 - Math.exp(-(((y - map.bridge.y) / 105) ** 4)), pool = (at: number, r: number, size: number) => size * Math.exp(-(((y - at) / r) ** 2));
-    const x = map.bridge.x + (s / n + Math.sin(y / 63) * 9 - map.bridge.x) * step(free, 0, 1);
-    out.push({ x, y, half: 16.5 + free * ((rnd(y / 70, 3) - 0.35) * 10 + pool(500, 62, 27) + pool(1490, 75, 22)), tx: 0, ty: 1, along: 0 });
+    const x = map.bridge.x + (s / n + Math.sin(y / 63) * 4 - map.bridge.x) * step(free, 0, 1);
+    out.push({ x, y, half: 16.5 + free * ((rnd(y / 70, 3) - 0.35) * 10 + pool(704, 62, 26) + pool(2130, 75, 24)), tx: 0, ty: 1, along: 0 });
   }
   out.forEach((p, i) => {
     const a = out[Math.max(0, i - 1)], b = out[Math.min(out.length - 1, i + 1)], l = Math.hypot(b.x - a.x, b.y - a.y);
@@ -129,14 +129,15 @@ function course(map: GameMap): Bend[] {
 
 // What grows: ripe wheat, young corn, lavender, sunflowers, ploughed earth, stubble, cabbage.
 const CROPS: { top: string; gap: string; rows: number }[] = [
-  { top: '#e2b551', gap: '#b98535', rows: 2.6 }, { top: '#6f9a3c', gap: '#6d5a37', rows: 4.4 }, { top: '#9a80c2', gap: '#66794a', rows: 5.2 },
-  { top: '#e8c13a', gap: '#5d7a30', rows: 4.6 }, { top: '#a07a55', gap: '#74533a', rows: 3.6 }, { top: '#dcc583', gap: '#bfa05e', rows: 6 }, { top: '#8db255', gap: '#55743a', rows: 4.8 },
+  { top: '#e2b551', gap: '#b98535', rows: 2.6 }, { top: '#7c9849', gap: '#6d5a37', rows: 4.4 }, { top: '#9a80c2', gap: '#66794a', rows: 5.2 },
+  { top: '#e8c13a', gap: '#5d7a30', rows: 4.6 }, { top: '#a07a55', gap: '#74533a', rows: 3.6 }, { top: '#dcc583', gap: '#bfa05e', rows: 6 }, { top: '#93aa5e', gap: '#5f7443', rows: 4.8 },
 ];
 export const RIPE = (id: number) => { const k = (id * 5) % 7; return k === 0 || k === 5; };
 
 export interface Land {
   meshes: THREE.Object3D[];
   river: Bend[];
+  grain: THREE.IUniform;
   /** Height of the ground. */
   height: (x: number, y: number) => number;
   /** Units to the edge of forest, road, river or field: positive inside. */
@@ -148,21 +149,21 @@ export interface Land {
 }
 
 export function makeLand(map: GameMap): Land {
-  const { mid, grain, relief } = paintNoise(), river = course(map);
+  console.time('noise'); const { soft, grain, relief } = paintNoise(); console.timeEnd('noise'); console.time('land'); const river = course(map);
   const only = (k: number) => Float32Array.from(map.land, (v) => (v === k ? 1 : 0));
   const road = only(LAND.path);
   for (let y = 0; y < 7; y++) for (let x = -11; x <= 11; x++) road[((map.bridge.y >> 2) + y - 3) * N + (map.bridge.x >> 2) + x] = 1; // the road goes on under the bridge
-  const chan = [distance(round(only(LAND.forest), 3)), distance(round(road, 8)), new Float32Array(N * N).fill(-FAR), distance(round(only(LAND.crop), 2))];
+  const chan = [distance(round(only(LAND.forest), 3)), distance(round(road, 8)), new Float32Array(N * N).fill(-FAR), distance(round(only(LAND.crop), 1))];
   for (const p of river) for (let y = Math.max(0, (p.y >> 2) - 22); y <= Math.min(N - 1, (p.y >> 2) + 22); y++) for (let x = Math.max(0, Math.floor(p.x / 4) - 22); x <= Math.min(N - 1, (p.x / 4) + 22); x++) {
     const i = y * N + x, d = p.half - Math.hypot(x * 4 + 2 - p.x, y * 4 + 2 - p.y); if (d > chan[2][i]) chan[2][i] = d;
   }
   const bil = (a: Float32Array, n: number, u: number, v: number) => { u = clamp(u, 0, n - 1.001); v = clamp(v, 0, n - 1.001); const i = Math.floor(u), j = Math.floor(v), p = u - i, q = v - j, k = j * n + i; return (a[k] * (1 - p) + a[k + 1] * p) * (1 - q) + (a[k + n] * (1 - p) + a[k + n + 1] * p) * q; };
   const edge: Land['edge'] = (what, x, y) => bil(chan[{ forest: 0, path: 1, water: 2, crop: 3 }[what]], N, x / 4 - 0.5, y / 4 - 0.5);
-  const sandy = (x: number, y: number) => { const u = (((x / 300) % 1) * G) | 0, v = (((y / 300) % 1) * G) | 0; return step(mid[v * G + u], 0.46, 0.6); };
+  const sandy = (x: number, y: number) => { const u = (((x / 540) % 1) * G) | 0, v = (((y / 540) % 1) * G) | 0; return step(soft[v * G + u], 0.36, 0.72); };
 
   // Hills, rounded, then cut by the river bed.
-  const M = 320, C = M + 1, S = WORLD / M;
-  let h = new Float32Array(C * C);
+  const M = WORLD / 8, C = M + 1, S = WORLD / M;
+  let h: Float32Array = new Float32Array(C * C);
   for (let j = 0; j < C; j++) for (let i = 0; i < C; i++) h[j * C + i] = Math.max(0, map.height(i * S, j * S)) * 1.4;
   const blur = (a: Float32Array, r: number) => { for (const one of [1, C]) { const b = new Float32Array(a.length); for (let j = 0; j < C; j++) for (let i = 0; i < C; i++) { let s = 0; const c = one === 1 ? i : j, o = j * C + i - c * one; for (let t = -r; t <= r; t++) s += a[o + clamp(c + t, 0, C - 1) * one]; b[j * C + i] = s / (2 * r + 1); } a = b; } return a; };
   h = blur(blur(h, 2), 1);
@@ -195,14 +196,18 @@ export function makeLand(map: GameMap): Land {
     }
   };
 
-  const pos = new Float32Array(C * C * 3), idx: number[] = [];
-  for (let j = 0; j < C; j++) for (let i = 0; i < C; i++) pos.set([i * S, h[j * C + i], j * S], (j * C + i) * 3);
-  for (let j = 0; j < M; j++) for (let i = 0; i < M; i++) { const a = j * C + i, d = a + C; idx.push(a, d, a + 1, a + 1, d, d + 1); }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals();
-  const ground = new THREE.Mesh(g, groundMaterial({ mask: { value: mask }, sown: plain(sown), gaps: plain(gaps), contact: { value: contact }, grain, relief }));
-  ground.receiveShadow = true;
-  return { meshes: [ground, water(river, { mask: { value: mask }, grain, relief })], river, height, edge, sandy, shade };
+  // The ground is cut into squares, so what is off screen costs nothing.
+  const T = 45, E = T + 1, idx: number[] = [], ground: THREE.Mesh[] = [], up = new THREE.Vector3();
+  for (let j = 0; j < T; j++) for (let i = 0; i < T; i++) { const a = j * E + i, d = a + E; idx.push(a, d, a + 1, a + 1, d, d + 1); }
+  const index = new THREE.Uint16BufferAttribute(idx, 1), mat = groundMaterial({ mask: { value: mask }, sown: plain(sown), gaps: plain(gaps), contact: { value: contact }, grain, relief }), tall = (i: number, j: number) => h[clamp(j, 0, M) * C + clamp(i, 0, M)];
+  for (let b = 0; b < M / T; b++) for (let a = 0; a < M / T; a++) {
+    const pos = new Float32Array(E * E * 3), nor = new Float32Array(E * E * 3), g = new THREE.BufferGeometry();
+    for (let v = 0; v < E; v++) for (let u = 0; u < E; u++) { const i = a * T + u, j = b * T + v, k = (v * E + u) * 3; pos.set([i * S, tall(i, j), j * S], k); up.set(tall(i - 1, j) - tall(i + 1, j), 2 * S, tall(i, j - 1) - tall(i, j + 1)).normalize().toArray(nor, k); }
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.BufferAttribute(nor, 3)); g.setIndex(index);
+    const tile = new THREE.Mesh(g, mat); tile.receiveShadow = true; ground.push(tile);
+  }
+  console.timeEnd('land');
+  return { meshes: [...ground, water(river, { mask: { value: mask }, grain, relief })], river, grain, height, edge, sandy, shade };
 }
 
 // ---- the ground ----------------------------------------------------------------
@@ -214,25 +219,25 @@ const groundMaterial = (tex: Record<string, THREE.IUniform>) => dress(new THREE.
     vec2 w=wp.xz; vec2 fp=fwidth(w); float px=length(fp), far=smoothstep(300.,1000.,length(wv));
     vec4 n1=texture2D(grain,w/820.), n2=texture2D(grain,w/230.+.37), n3=texture2D(grain,w/61.+.11), n4=texture2D(grain,w.yx/17.);
     float fine=(n3.b-.5)*.55+(n4.b-.5)*.45, tuft=n3.a;
-    vec4 m=texture2D(mask,(w+(n2.br-.5)*5.+(n3.gr-.5)*3.5)/${SIZE}); float river=texture2D(mask,w/${SIZE}).b+(n3.g-.5)*2.4;
+    vec4 m=texture2D(mask,(w+(n2.br-.5)*5.+(n3.gr-.5)*3.5)/${SIZE}); vec4 m0=texture2D(mask,w/${SIZE}); float river=m0.b+(n3.g-.5)*2.4; m.a=m0.a+(n2.g-.5)*2.5+(n3.g-.5)*2.;
     vec2 spot=texture2D(contact,w/${SIZE}).rg; float hollow=smoothstep(.5,.85,spot.g), ridge=smoothstep(.5,.15,spot.g);
 
     // Meadow: broad drifts of colour, clumps, dark hollows, drier hilltops.
     float t1=n1.r+(n2.g-.5)*.45;
-    vec3 c=mix(${L('#47782f')},${L('#7fa53f')},smoothstep(.3,.72,t1));
-    c=mix(c,${L('#a9b552')},smoothstep(.56,.84,n1.g*.6+n2.r*.4+ridge*.14)*.62);
-    c=mix(c,${L('#38682f')},smoothstep(.56,.8,n2.g*.7+n1.b*.3+hollow*.2)*.5);
-    c=mix(c,${L('#2f5f33')},hollow*.55);
+    vec3 c=mix(${L('#4d7434')},${L('#7f9b48')},smoothstep(.3,.72,t1));
+    c=mix(c,${L('#a8ab5c')},smoothstep(.56,.84,n1.g*.6+n2.r*.4+ridge*.14)*.62);
+    c=mix(c,${L('#416534')},smoothstep(.56,.8,n2.g*.7+n1.b*.3+hollow*.2)*.5);
+    c=mix(c,${L('#375a36')},hollow*.55);
     c*=1.+(n3.g-.5)*.3-(1.-smoothstep(.1,.5,tuft))*.1*(1.-far)+fine*.62;
     // Gusts run over the grass as pale silky bands.
     vec2 gw=mat2(.82,.57,-.57,.82)*w; float gust=texture2D(grain,vec2(gw.x/520.-uTime*.045,gw.y/1100.)).g*.65+texture2D(grain,vec2(gw.x/210.-uTime*.1,gw.y/520.+.4)).g*.35;
     float gale=smoothstep(.5,.74,gust), calm=smoothstep(-1.,-9.,m.r);
     c=mix(c,c*vec3(1.2,1.2,1.12)+vec3(.012,.018,.006),gale*calm*.75);
     // Flowers grow in drifts; from high up only their tint is left.
-    float drift=smoothstep(.56,.72,n2.g)*calm*smoothstep(-2.,-8.,max(m.g,m.a)); vec2 fc=w/2.1, fi=floor(fc); float fh=h21(fi+3.);
+    float drift=smoothstep(.54,.86,n2.g)*calm*smoothstep(-2.,-8.,max(m.g,m.a)); vec2 fc=w/2.1, fi=floor(fc); float fh=h21(fi+3.);
     vec3 petal=mix(${L('#fff6dc')},${L('#f0c93e')},step(.62,n1.b)); petal=mix(petal,${L('#d8587a')},step(.6,texture2D(grain,w/410.+.7).g)); petal=mix(petal,${L('#8f86dc')},step(.66,texture2D(grain,w/390.+.2).g));
-    float dot1=smoothstep(.27+px*.25,.12,length(fract(fc)-.5-(vec2(h21(fi+9.),h21(fi+17.))-.5)*.5))*step(.55,fh);
-    c=mix(c,petal,drift*mix(dot1*.9,.13,smoothstep(.7,2.2,px)));
+    float dot1=smoothstep(.27+px*.25,.12,length(fract(fc)-.5-(vec2(h21(fi+9.),h21(fi+17.))-.5)*.5))*step(1.-.6*drift,fh);
+    c=mix(c,petal,mix(dot1*.85,drift*.07,smoothstep(.6,1.8,px)));
 
     // Forest floor, darker toward the inside, with a soft skirt.
     c=mix(c,c*vec3(.62,.72,.6),smoothstep(-14.,1.,m.r)*.7);
@@ -240,9 +245,9 @@ const groundMaterial = (tex: Record<string, THREE.IUniform>) => dress(new THREE.
 
     // Fields: rows, wheel tracks, a turning strip and a wild grass border.
     vec4 s1=texture2D(sown,w/${SIZE}), s2=texture2D(gaps,w/${SIZE}); float ang=(s1.a-.1)*3.14159, crop=smoothstep(-1.2,1.2,m.a);
-    vec2 dir=vec2(cos(ang+1.5708),sin(ang+1.5708)), lay=vec2(dir.y,-dir.x); float across=dot(w,dir)+(n2.g-.5)*2.5, along=dot(w,lay), ap=dot(abs(dir),fp), gapw=max(s2.a*8.5,1.);
+    vec2 dir=vec2(cos(ang+1.5708),sin(ang+1.5708)), lay=vec2(dir.y,-dir.x); float across=dot(w,dir)+(n1.g-.5)*7., along=dot(w,lay), ap=dot(abs(dir),fp), gapw=max(s2.a*8.5,1.);
     float rowf=1.-smoothstep(.22,.55,ap/gapw), row=.5+.5*sin(across/gapw*6.28318)*rowf;
-    vec3 top=pow(s1.rgb,vec3(2.2)), low=pow(s2.rgb,vec3(2.2)), f=mix(low,top,.3+.7*row*(.78+.5*n4.b));
+    vec3 top=pow(s1.rgb,vec3(2.2)), low=pow(s2.rgb,vec3(2.2)), f=mix(low,top,.42+.58*row*(.78+.5*n4.b));
     float streak=texture2D(grain,vec2(across/90.,along/700.)).g; f*=.8+.4*streak; f*=.84+.32*n2.r+fine*.4;
     f=mix(f,f*vec3(.82,.98,.72),smoothstep(.55,.8,n1.g)*.6);
     float lane=mod(across,27.)-13.5; f=mix(f,low*.82,max(band(lane-2.1,.5,ap),band(lane+2.1,.5,ap))*.62*smoothstep(4.,9.,m.a));
@@ -257,10 +262,10 @@ const groundMaterial = (tex: Record<string, THREE.IUniform>) => dress(new THREE.
     c=mix(c,mix(${L('#8f9148')},${L('#b9a566')},n3.r)*(1.+fine*.7),smoothstep(-8.,0.,rd)*.72); c=mix(c,dust,smoothstep(-.8,2.2,rd));
 
     // River banks: sand here, long grass there, wet earth at the water.
-    float sandy=smoothstep(.46,.6,texture2D(grain,w/300.).g), beach=mix(2.6,10.5,sandy);
+    float sandy=smoothstep(.36,.72,texture2D(grain,w/540.).r), beach=mix(1.8,11.5,sandy)+(n2.g-.5)*5.*sandy;
     c=mix(c,mix(${L('#4f7a30')},${L('#8aa045')},n3.r)*(1.+fine),smoothstep(-20.,-9.,river)*(1.-sandy)*.7);
     vec3 sand=mix(${L('#d9c08c')},${L('#c2a570')},n3.r)*(1.+fine*.4); sand*=1.-.22*smoothstep(.28,.08,n4.a)*(1.-far);
-    c=mix(c,sand,smoothstep(-beach-1.5,-beach+2.,river)); c=mix(c,${L('#8f7a50')},smoothstep(-2.6,-.2,river)*.75); c=mix(c,${L('#46604a')},smoothstep(1.,12.,river));
+    c=mix(c,mix(c,sand,.55),smoothstep(-beach-6.,-beach+1.,river+fine*5.)); c=mix(c,sand,smoothstep(-beach-1.,-beach+3.,river+fine*4.)); c=mix(c,${L('#8f7a50')},smoothstep(-2.6,-.2,river)*.75); c=mix(c,${L('#46604a')},smoothstep(1.,12.,river));
 
     c*=1.-.62*spot.r*(1.-smoothstep(-2.,2.,river));
     diffuseColor.rgb=c;`,
@@ -289,10 +294,10 @@ function water(river: Bend[], tex: Record<string, THREE.IUniform>) {
         vec3 wv=wp-cameraPosition, v=normalize(wv); float dist=length(wv), s=shade(p), T=uTime;
         // Two layers of ripples drift downstream at different speeds.
         vec2 a=texture2D(relief,vec2(q.x+T*1.2,q.y-T*7.)/88.).ba-.5, b=texture2D(relief,vec2(q.x-T*1.6,q.y-T*11.)/37.+.3).ba-.5, r=a*.5+b*.42;
-        vec2 T1=normalize(t), N1=vec2(T1.y,-T1.x), slope=(N1*r.x+T1*r.y)*mix(.35,1.,smoothstep(0.,8.,d));
-        vec3 n=normalize(vec3(-slope.x*.62,1.,-slope.y*.62));
+        vec2 T1=normalize(t), N1=vec2(T1.y,-T1.x), slope=(N1*r.x+T1*r.y)*mix(.35,1.,smoothstep(0.,8.,d))*mix(1.,.35,smoothstep(350.,1100.,dist));
+        vec3 n=normalize(vec3(-slope.x*.5,1.,-slope.y*.5));
         float current=texture2D(grain,vec2(q.x/75.,(q.y-T*9.)/420.)).g, deep=smoothstep(3.,19.,d+(current-.5)*7.);
-        vec3 c=mix(${L('#6fc4b4')},${L('#2b93a0')},smoothstep(0.,7.,d)); c=mix(c,${L('#14587c')},deep*.9); c*=(.9+.24*current)*(.5+.5*s);
+        vec3 c=mix(${L('#6fc4b4')},${L('#3b949c')},smoothstep(0.,7.,d)); c=mix(c,${L('#1b5a78')},deep*.9); c*=(.9+.24*current)*(.5+.5*s);
         // Light plays on the shallow bed.
         float net=texture2D(grain,(p+r*9.)/70.+T*.006).a; c+=${L('#d9f5dc')}*smoothstep(.5,.85,net)*(1.-smoothstep(2.,9.,d))*.16*s;
         float f=.03+.97*pow(1.-max(dot(-v,n),0.),5.); c=mix(c,sky(reflect(v,n))*.95,clamp(f*1.25+.07,0.,.85));
