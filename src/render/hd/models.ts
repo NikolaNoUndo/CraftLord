@@ -146,22 +146,7 @@ export function sails() {
 }
 
 // ---- clouds ----------------------------------------------------------------
-export function cloud(seed: number) {
-  const rnd = noise(300 + seed), r = (i: number) => rnd(i * 3.7, seed * 5.1);
-  const lumps: [number, number, number, number][] = [[0, 4, 0, 17], [19, 1, 3, 12.5], [-19, 1, -2, 13], [8, 2, 13, 11.5], [-7, 2, -13, 11.5], [6 + r(1) * 5, 14, -3, 10.5], [-9, 11, 5 * r(2), 10]];
-  return model(...lumps.map(([x, y, z, q], k) => {
-    const g = new THREE.IcosahedronGeometry(1, 3), pos = g.attributes.position, nor = g.attributes.normal, v = new THREE.Vector3(), n = new THREE.Vector3();
-    for (let i = 0; i < pos.count; i++) {
-      v.fromBufferAttribute(pos, i); n.copy(v);
-      const b = rnd(v.x * 1.9 + k * 7 + 20, v.y * 1.9 + v.z * 1.3 + 20) * 0.34 + rnd(v.x * 4.6 + 40, v.z * 4.6 + v.y * 3.1 + k + 40) * 0.14;
-      v.multiplyScalar(q * (0.8 + b)); if (v.y < 0) v.y *= 0.62;
-      pos.setXYZ(i, v.x, v.y, v.z);
-      n.multiplyScalar(0.8).add(new THREE.Vector3(v.x + x, v.y + y, v.z + z).normalize().multiplyScalar(0.5)).normalize();
-      nor.setXYZ(i, n.x, n.y, n.z);
-    }
-    return part(g, '#ffffff', [x, y, z]);
-  }));
-}
+export { cloud } from './clouds';
 
 // ---- aircraft --------------------------------------------------------------
 export interface Coat { main: string; light: string; dark: string }

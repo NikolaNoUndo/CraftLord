@@ -12,17 +12,22 @@ import type { GameMap } from '../map';
 import { noise } from '../px';
 import { FIRE, JET, MAXP, SPARK, TRAIL, View } from '../view';
 import { grow } from './green';
+import { FLOOR, cloudMaterials, cloudSea, wispQuads } from './clouds';
 import { GLSL, L, SUN, dress, lin, model, part, uniforms } from './kit';
 import { type Craft, airship, balloon, buildings, cloud, craft, crateBox, crateMaterial, sails, wave } from './models';
 import { type Land, makeLand } from './land';
 
 const CHUNK = 320; // props are grouped, so what is off screen costs nothing
+const WATER = -2.4;
+const SHADOW = 1180; // width of the area with sun shadows
+
+const SUN_AXES = [new THREE.Vector3(0, 1, 0).cross(SUN).normalize(), new THREE.Vector3(0, 1, 0).cross(SUN).cross(SUN).normalize()];
 
 export class HdView extends View {
   protected rows = 1300; // full resolution; very dense screens use half
   protected alt = 270;
-  camera = new THREE.PerspectiveCamera(50, 1, 12, 4200);
-  private sun = new THREE.DirectionalLight(lin('#ffe2b8'), 4.4);
+  camera = new THREE.PerspectiveCamera(50, 1, 12, 5600);
+  private sun = new THREE.DirectionalLight(lin('#ffe3b4'), 5.1);
   private composer: EffectComposer;
   private bloom: UnrealBloomPass;
   private grade: ShaderPass;
@@ -50,13 +55,13 @@ export class HdView extends View {
     this.addSky();
     this.sun.castShadow = true;
     this.sun.shadow.mapSize.set(2048, 2048);
-    Object.assign(this.sun.shadow.camera, { left: -560, right: 560, top: 560, bottom: -560, near: 50, far: 1900 });
-    this.sun.shadow.bias = -0.0006; this.sun.shadow.normalBias = 1.2; this.sun.shadow.radius = 2.2;
-    this.scene.add(new THREE.HemisphereLight(lin('#cfe4f6'), lin('#6f7a55'), 1.55), this.sun, this.sun.target);
+    Object.assign(this.sun.shadow.camera, { left: -SHADOW / 2, right: SHADOW / 2, top: SHADOW / 2, bottom: -SHADOW / 2, near: 50, far: 1900 });
+    this.sun.shadow.bias = -0.0005; this.sun.shadow.normalBias = 1; this.sun.shadow.radius = 2.4;
+    this.scene.add(new THREE.HemisphereLight(lin('#a6c9ff'), lin('#66794f'), 1.45), this.sun, this.sun.target);
 
     this.addLand(map);
     this.addProps(map);
-    this.addClouds();
+    this.addClouds(map);
     this.blades = new THREE.Mesh(sails(), dress(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8 }), { key: 'house' }));
     this.blades.position.set(map.mill.x, map.height(map.mill.x, map.mill.y) + 29, map.mill.y + 9.5);
     this.blades.castShadow = true;
@@ -72,20 +77,23 @@ export class HdView extends View {
     const target = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: 4 });
     this.composer = new EffectComposer(gl, target);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
-    this.bloom = new UnrealBloomPass(new THREE.Vector2(4, 4), 0.42, 0.55, 1.05);
+    this.bloom = new UnrealBloomPass(new THREE.Vector2(4, 4), 0.34, 0.6, 1.3);
     this.composer.addPass(this.bloom);
     this.grade = new ShaderPass(new THREE.ShaderMaterial({
-      uniforms: { tDiffuse: { value: null }, rush: { value: 0 }, aspect: { value: 1 } },
+      uniforms: { tDiffuse: { value: null }, rush: { value: 0 }, aspect: { value: 1 }, uTime: uniforms.uTime, uHaze: uniforms.uHaze, uSun: uniforms.uSun },
       vertexShader: `varying vec2 vUv; void main(){ vUv=uv; gl_Position=vec4(position.xy,0.,1.); }`,
-      // Film-like tones, a touch of colour, soft corners, and streaks on boost.
-      fragmentShader: `uniform sampler2D tDiffuse; uniform float rush,aspect; varying vec2 vUv;
-        vec3 film(vec3 x){ x*=.62; return clamp((x*(2.51*x+.03))/(x*(2.43*x+.59)+.14),0.,1.); }
-        void main(){ vec2 d=vUv-vec2(.5,.45); vec3 c=vec3(0.);
-          if(rush>.01){ for(int i=0;i<8;i++) c+=texture2D(tDiffuse,vUv-d*rush*.055*smoothstep(.12,.7,length(d))*float(i)/7.).rgb; c/=8.; } else c=texture2D(tDiffuse,vUv).rgb;
-          c=film(c); float g=dot(c,vec3(.2126,.7152,.0722)); c=mix(vec3(g),c,1.14);
-          c=mix(c,c*c*(3.-2.*c),.22); c*=mix(vec3(.97,.99,1.04),vec3(1.03,1.,.965),smoothstep(.15,.75,g));
-          c*=1.-.3*smoothstep(.42,1.05,length(d*vec2(min(aspect,1.6)*.8,1.)));
-          c=mix(c*12.92,1.055*pow(max(c,0.),vec3(1./2.4))-.055,step(.0031308,c)); gl_FragColor=vec4(c,1.); }`,
+      // Clean tones that keep their colour, cool shadows and warm light, soft corners, and streaks on boost.
+      fragmentShader: `${GLSL} uniform sampler2D tDiffuse; uniform float rush,aspect; varying vec2 vUv;
+        vec3 tone(vec3 c){ float x=min(c.r,min(c.g,c.b)); c-=x<.08?x-6.25*x*x:.04; float p=max(c.r,max(c.g,c.b)); if(p<.7)return c;
+          float q=1.-.09/(p-.4); return mix(vec3(q),c*q/p,1./(.15*(p-q)+1.)); }
+        void main(){ vec2 d=vUv-vec2(.5,.45); float r=length(d); vec3 c=vec3(0.);
+          if(rush>.01){ float j=h21(gl_FragCoord.xy); for(int i=0;i<8;i++) c+=texture2D(tDiffuse,vUv-d*rush*.06*smoothstep(.12,.7,r)*(float(i)+j)/8.).rgb; c/=8.;
+            vec2 u=d*vec2(aspect,1.); float l=length(u); u/=l; c+=vec3(.8,.92,1.)*smoothstep(.72,.95,vn(u*(34.+l*1.5-uTime*5.)))*smoothstep(.42,.95,l)*rush*.22; } else c=texture2D(tDiffuse,vUv).rgb;
+          c=max(tone(c*1.12),0.); float g=dot(c,vec3(.2126,.7152,.0722)); c=max(mix(vec3(g),c,1.05),0.);
+          c=mix(c*12.92,1.055*pow(c,vec3(1./2.4))-.055,step(.0031308,c)); g=clamp(dot(c,vec3(.3,.59,.11)),0.,1.);
+          c=mix(c,c*c*(3.-2.*c),.24); c*=mix(vec3(.94,.99,1.08),vec3(1.012,1.003,.982),smoothstep(.1,.7,g));
+          c*=1.-.2*smoothstep(.45,1.1,length(d*vec2(min(aspect,1.6)*.8,1.)));
+          gl_FragColor=vec4(c+(h21(gl_FragCoord.xy+.5)-.5)/255.,1.); }`,
     }));
     this.composer.addPass(this.grade);
   }
@@ -123,7 +131,7 @@ export class HdView extends View {
       uniforms, side: THREE.BackSide, depthWrite: false,
       vertexShader: `varying vec3 d; void main(){ d=position; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }`,
       fragmentShader: `${GLSL} varying vec3 d; void main(){ vec3 n=normalize(d); vec3 c=sky(n);
-        float w=smoothstep(.5,.85,fbm(n.xz/(n.y+.12)*1.3+uTime*.004))*smoothstep(0.,.25,n.y); c=mix(c,vec3(1.),w*.55);
+        vec2 q=n.xz/(n.y+.16)*.9+uTime*.003; float w=smoothstep(.52,.78,fbm(q))*smoothstep(.02,.2,n.y); c=mix(c,mix(${L('#c9dcf2')},vec3(1.02,1.,.96),smoothstep(-.06,.1,fbm(q)-fbm(q-uSun.xz*.12))),w*.8);
         c+=${L('#ffe6bd')}*smoothstep(.9994,.9998,dot(n,uSun))*18.; gl_FragColor=vec4(c,1.); }`,
     });
     const dome = new THREE.Mesh(new THREE.SphereGeometry(100, 48, 32), mat);
@@ -134,7 +142,7 @@ export class HdView extends View {
     const p = new THREE.PMREMGenerator(this.gl);
     this.scene.environment = p.fromScene(env, 0, 1, 200).texture;
     p.dispose();
-    const far = dome.clone(); far.scale.setScalar(34); far.renderOrder = -10;
+    const far = dome.clone(); far.scale.setScalar(50); far.renderOrder = -10;
     far.onBeforeRender = (_r, _s, cam) => { far.position.setFromMatrixPosition(cam.matrixWorld); far.updateMatrixWorld(); far.modelViewMatrix.multiplyMatrices(cam.matrixWorldInverse, far.matrixWorld); };
     far.frustumCulled = false;
     this.scene.add(far);
@@ -184,44 +192,26 @@ export class HdView extends View {
     }
   }
 
-  private addClouds() {
-    const g = [0, 1, 2].map(cloud), mat = new THREE.ShaderMaterial({
-      uniforms, alphaToCoverage: true, defines: {},
-      vertexShader: `varying vec3 n,wp; void main(){ mat4 im=mat4(1.);
-        #ifdef USE_INSTANCING
-        im=instanceMatrix;
-        #endif
-        vec4 p=modelMatrix*im*vec4(position,1.); wp=p.xyz; n=normalize(mat3(modelMatrix)*mat3(im)*normal); gl_Position=projectionMatrix*viewMatrix*p; }`,
-      // Light wraps round and glows through the thin edges, and edges dissolve.
-      fragmentShader: `${GLSL} varying vec3 n,wp; void main(){ vec3 wv=wp-cameraPosition, v=normalize(wv);
-        float t=fbm(wp.xz*.055+wp.y*.05)*.7+fbm(wp.xz*.16-wp.y*.13+4.)*.3; vec3 nn=normalize(n+(vec3(t,vn(wp.zx*.09),t)-.5)*.75);
-        float sunl=clamp(dot(nn,uSun)*.62+.4,0.,1.), rim=1.-max(dot(-v,normalize(n)),0.), up=nn.y*.5+.5;
-        vec3 c=mix(${L('#8ea6c4')},${L('#dfe9f2')},up); c=mix(c,${L('#fff4e2')}*1.14,smoothstep(.1,.95,sunl)); c*=.88+.2*t;
-        c+=${L('#ffd9a6')}*pow(max(dot(v,uSun),0.),4.)*rim*.8;
-        float fd=length(wv)*uHaze; c=mix(c,sky(v),(1.-exp(-fd*fd*fd*1.6))*.75);
-        gl_FragColor=vec4(c,smoothstep(1.,.5,rim+(t-.5)*.7)); }`,
-    });
-    const drift = mat; // the same look, for single clouds between planes and land
-    for (let k = 0; k < 11; k++) {
-      const c = new THREE.Mesh(g[k % 3], drift);
-      c.position.set(((k * 0.618 + 0.1) % 1) * WORLD, 118 + (k % 3) * 24, ((k + 0.5) / 11) * WORLD);
-      c.scale.setScalar(0.75 + (k % 3) * 0.25); c.rotation.y = k * 2.4; c.castShadow = false;
+  private addClouds(map: GameMap) {
+    const { sea, mist, lone, floor, wisp } = cloudMaterials(), g = [0, 1, 2].map(cloud);
+    // Thin single clouds between the planes and the land.
+    const many = Math.round((WORLD / 610) ** 2);
+    for (let k = 0; k < many; k++) {
+      const c = new THREE.Mesh(g[k % 3], lone), s = 0.8 + ((k * 0.37) % 1) * 0.75;
+      c.position.set(((k * 0.618 + 0.1) % 1) * WORLD, 112 + (k % 3) * 26, ((k + 0.5) / many) * WORLD);
+      c.scale.set(s * 1.15, s, s); c.rotation.y = k * 2.4; c.renderOrder = 1;
       this.clouds.add(c);
     }
     this.scene.add(this.clouds);
-    const rnd = noise(61), per = 15, up = new THREE.Vector3(0, 1, 0), lists: THREE.Matrix4[][] = Array.from({ length: 12 }, () => []);
-    for (let row = 0; row < 6; row++) for (let i = 0; i < per; i++) for (let side = 0; side < 4; side++) {
-      const t = (i + rnd(i * 1.9, side + row * 7)) / per, o = 4 + row * 100 + rnd(i * 2.3, side * 3 + row) * 50, u = -520 + t * (WORLD + 1040), s = 2.3 + rnd(i * 0.9, side + 20) * 1.3 + row * 0.5;
-      const p = side === 0 ? [u, -o] : side === 1 ? [u, WORLD + o] : side === 2 ? [-o, u] : [WORLD + o, u];
-      lists[side * 3 + ((i + row) % 3)].push(new THREE.Matrix4().compose(new THREE.Vector3(p[0], row * 17 + rnd(i * 3.1, side) * 18 - 4, p[1]), new THREE.Quaternion().setFromAxisAngle(up, i * 1.7 + side + row), new THREE.Vector3(s, s, s)));
-    }
-    lists.forEach((l, k) => { const b = new THREE.InstancedMesh(g[k % 3], mat, l.length); l.forEach((x, i) => b.setMatrixAt(i, x)); this.scene.add(b); });
-    const floor = new THREE.Mesh(new THREE.PlaneGeometry(9000, 9000).rotateX(-Math.PI / 2), new THREE.ShaderMaterial({
-      uniforms, vertexShader: `varying vec3 wp; void main(){ vec4 p=modelMatrix*vec4(position,1.); wp=p.xyz; gl_Position=projectionMatrix*viewMatrix*p; }`,
-      fragmentShader: `${GLSL} varying vec3 wp; void main(){ vec3 wv=wp-cameraPosition; float t=fbm(wp.xz/170.+uTime*.01); vec3 c=mix(${L('#a9bfd6')},${L('#f4f3ec')},smoothstep(.3,.7,t)); float fd=length(wv)*uHaze; gl_FragColor=vec4(mix(c,sky(normalize(wv)),(1.-exp(-fd*fd*fd*1.6))*.9),1.); }`,
-    }));
-    floor.position.set(WORLD / 2, -24, WORLD / 2);
-    this.scene.add(floor);
+    const bank = cloudSea((x, y) => map.height(x, y) * 1.15);
+    for (const piece of bank.sea) this.scene.add(new THREE.Mesh(piece, sea));
+    for (const piece of bank.mist) this.scene.add(new THREE.Mesh(piece, mist));
+    const soft = new THREE.Mesh(wispQuads(bank.wisps), wisp);
+    soft.frustumCulled = false; soft.renderOrder = 2;
+    this.scene.add(soft);
+    const below = new THREE.Mesh(new THREE.PlaneGeometry(WORLD * 6, WORLD * 6).rotateX(-Math.PI / 2), floor);
+    below.position.set(WORLD / 2, FLOOR, WORLD / 2);
+    this.scene.add(below);
   }
 
   // ---- smoke, fire and trails -------------------------------------------------
@@ -307,8 +297,9 @@ export class HdView extends View {
     if (this.chase && this.poses[me.id]) this.camera.rotateZ(-this.poses[me.id].bank * 0.12);
     this.camera.updateMatrixWorld();
     this.grade.uniforms.rush.value = this.wide;
-    const snap = (v: number) => Math.round(v / 6) * 6;
-    this.sun.target.position.set(snap(f.x + Math.sin(this.yaw) * 210), 60, snap(f.z - Math.cos(this.yaw) * 210));
+    // Moves in whole shadow pixels, so shadow edges do not crawl.
+    const aim = this.sun.target.position.set(f.x + Math.sin(this.yaw) * 210, 60, f.z - Math.cos(this.yaw) * 210), px = SHADOW / this.sun.shadow.mapSize.x;
+    for (const axis of SUN_AXES) { const a = aim.dot(axis); aim.addScaledVector(axis, Math.round(a / px) * px - a); }
     this.sun.position.copy(this.sun.target.position).addScaledVector(SUN, 900);
     this.blades.rotation.z = -time * 0.9;
     this.clouds.position.x = Math.sin(time * 0.03) * 60;

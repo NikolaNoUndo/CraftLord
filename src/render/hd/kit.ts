@@ -8,7 +8,7 @@ export const lin = (hex: string) => new THREE.Color(hex).convertSRGBToLinear();
 export const L = (hex: string) => { const c = lin(hex); return `vec3(${c.r.toFixed(4)},${c.g.toFixed(4)},${c.b.toFixed(4)})`; };
 
 export const SUN = new THREE.Vector3(-0.68, 0.62, 0.38).normalize();
-export const uniforms = { uTime: { value: 0 }, uSun: { value: SUN }, uHaze: { value: 1 / 1700 } };
+export const uniforms = { uTime: { value: 0 }, uSun: { value: SUN }, uHaze: { value: 1 / 2600 } };
 
 export const GLSL = /* glsl */ `
   uniform float uTime, uHaze; uniform vec3 uSun;
@@ -16,16 +16,22 @@ export const GLSL = /* glsl */ `
   float vn(vec2 p){ vec2 i=floor(p),f=fract(p); f=f*f*f*(f*(f*6.-15.)+10.);
     return mix(mix(h21(i),h21(i+vec2(1,0)),f.x),mix(h21(i+vec2(0,1)),h21(i+vec2(1,1)),f.x),f.y); }
   float fbm(vec2 p){ float a=.5,s=0.; for(int i=0;i<4;i++){ s+=a*vn(p); p=mat2(1.6,1.2,-1.2,1.6)*p+7.3; a*=.5; } return s/.9375; }
+  // Deep blue above, pale at the horizon, clear blue air below it, warm near the sun.
   vec3 sky(vec3 d){
     float s=max(dot(d,uSun),0.), h=clamp(d.y,0.,1.);
-    vec3 c=mix(${L('#f3d9bd')},${L('#3f86c9')},pow(h,.5));
-    c=mix(c,${L('#bcd3de')},smoothstep(.02,-.35,d.y)*.8);
-    return c+${L('#ffc98a')}*(pow(s,6.)*.28+pow(s,48.)*.55);
+    vec3 c=mix(${L('#d3e8f5')},${L('#6db0ec')},smoothstep(0.,.24,h));
+    c=mix(c,${L('#1d5fb6')},smoothstep(.12,.85,h));
+    c=mix(c,${L('#7fb7ee')},smoothstep(.0,-.3,d.y));
+    float az=max(dot(d.xz,uSun.xz),0.)*1.28;
+    return c+${L('#ffd6a0')}*(az*az*az*exp(-abs(d.y)*7.)*.16+pow(s,7.)*.14+pow(s,60.)*.5);
   }
   // Slow cloud shadows that travel over the land.
-  float shade(vec2 w){ return mix(.42,1.,smoothstep(.62,.46,fbm(w/330.+uTime*vec2(.022,.013)))); }`;
+  float shade(vec2 w){ return mix(.34,1.,smoothstep(.66,.5,fbm(w/440.+uTime*vec2(.016,.010)))); }`;
 
 interface Dress { key: string; vertex?: string; color?: string; normal?: string; uniforms?: Record<string, THREE.IUniform>; head?: string; clouds?: boolean }
+// Sun shadows fade out where the shadow map ends, so there is no hard line.
+const SHADOWS = THREE.ShaderChunk.shadowmap_pars_fragment.replaceAll('return mix( 1.0, shadow, shadowIntensity );',
+  'vec2 rimuv=abs(shadowCoord.xy-.5); return mix(1.,shadow,shadowIntensity*(1.-smoothstep(.4,.495,max(rimuv.x,rimuv.y))));');
 /**
  * Gives a standard material the look of this world: cloud shadows and a haze
  * that melts into the sky. Extra shader code can paint or move the surface.
@@ -36,6 +42,7 @@ export function dress<T extends THREE.Material>(mat: T, o: Dress): T {
     Object.assign(s.uniforms, uniforms, o.uniforms);
     if (o.vertex) s.vertexShader = 'uniform float uTime;\n' + s.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n' + o.vertex);
     s.fragmentShader = GLSL + '\n' + (o.head ?? '') + '\n' + s.fragmentShader
+      .replace('#include <shadowmap_pars_fragment>', SHADOWS)
       .replace('#include <color_fragment>', `#include <color_fragment>
         vec3 wv=(vec4(-vViewPosition,0.)*viewMatrix).xyz; vec3 wp=cameraPosition+wv; float roughMul=1.;
         ${o.color ?? ''}`)
