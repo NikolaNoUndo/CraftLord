@@ -355,6 +355,8 @@ export class HdView extends View {
   private aim(me: Plane, dt: number) {
     const ease = (r: number) => 1 - Math.exp(-r * dt), f = this.focus, [sx, sy] = this.jolt(dt), on = this.chase ? 1 : 0, l = this.lens, h = Math.min(dt, 0.04);
     this.behind = this.behind < 0 ? on : this.behind + (on - this.behind) * ease(5);
+    // After a respawn far away the camera hurries to the new place.
+    if (me.alive && Math.hypot(me.x - f.x, me.y - f.z) > 220) { f.x += (me.x - f.x) * ease(9); f.z += (me.y - f.z) * ease(9); }
     // The lens opens with a kick when boost starts and closes softly.
     const boost = me.alive && me.boostLeft > 0;
     l.v += ((this.wide - l.x) * (boost ? 95 : 30) - l.v * (boost ? 11 : 9.5)) * h; l.x += l.v * h;
