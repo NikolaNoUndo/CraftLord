@@ -88,15 +88,22 @@ export class HdView extends View {
     this.bloom.materialHighPassFilter.fragmentShader = this.bloom.materialHighPassFilter.fragmentShader.replace('mix( outputColor, texel, alpha )', 'mix( outputColor, min( texel, vec4( 5. ) ), alpha )');
     this.composer.addPass(this.bloom);
     this.grade = new ShaderPass(new THREE.ShaderMaterial({
-      uniforms: { tDiffuse: { value: null }, rush: { value: 0 }, aspect: { value: 1 }, uTime: uniforms.uTime, uHaze: uniforms.uHaze, uSun: uniforms.uSun },
+      uniforms: { tDiffuse: { value: null }, rush: { value: 0 }, aspect: { value: 1 }, px: { value: new THREE.Vector2() }, uTime: uniforms.uTime, uHaze: uniforms.uHaze, uSun: uniforms.uSun },
       vertexShader: `varying vec2 vUv; void main(){ vUv=uv; gl_Position=vec4(position.xy,0.,1.); }`,
       // Clean tones that keep their colour, cool shadows and warm light, soft corners, and streaks on boost.
-      fragmentShader: `${GLSL} uniform sampler2D tDiffuse; uniform float rush,aspect; varying vec2 vUv;
+      fragmentShader: `${GLSL} uniform sampler2D tDiffuse; uniform float rush,aspect; uniform vec2 px; varying vec2 vUv;
+        // Without multisampling: find edges by brightness and smooth along them (px 0 = off).
+        float lum(vec3 c){ float l=dot(c,vec3(.3,.59,.11)); return l/(1.+l); }
+        vec3 calm(vec2 u){ vec3 c=texture2D(tDiffuse,u).rgb; if(px.x<=0.)return c;
+          float m=lum(c),a=lum(texture2D(tDiffuse,u-px).rgb),b=lum(texture2D(tDiffuse,u+vec2(px.x,-px.y)).rgb),d=lum(texture2D(tDiffuse,u+vec2(-px.x,px.y)).rgb),e=lum(texture2D(tDiffuse,u+px).rgb);
+          float lo=min(m,min(min(a,b),min(d,e))),hi=max(m,max(max(a,b),max(d,e))); if(hi-lo<max(.02,hi*.08))return c;
+          vec2 g=vec2(-((a+b)-(d+e)),(a+d)-(b+e)); g=clamp(g/(min(abs(g.x),abs(g.y))+max((a+b+d+e)*.03,.004)),-6.,6.)*px;
+          vec3 p=.5*(texture2D(tDiffuse,u-g/6.).rgb+texture2D(tDiffuse,u+g/6.).rgb), q=p*.5+.25*(texture2D(tDiffuse,u-g*.5).rgb+texture2D(tDiffuse,u+g*.5).rgb); float l=lum(q); return l<lo||l>hi?p:q; }
         vec3 tone(vec3 c){ float x=min(c.r,min(c.g,c.b)); c-=x<.08?x-6.25*x*x:.04; float p=max(c.r,max(c.g,c.b)); if(p<.7)return c;
           float q=1.-.09/(p-.4); return mix(vec3(q),c*q/p,1./(.15*(p-q)+1.)); }
         void main(){ vec2 d=vUv-vec2(.5,.45); float r=length(d); vec3 c=vec3(0.);
           if(rush>.01){ float j=h21(gl_FragCoord.xy); for(int i=0;i<8;i++) c+=texture2D(tDiffuse,vUv-d*rush*.06*smoothstep(.12,.7,r)*(float(i)+j)/8.).rgb; c/=8.;
-            vec2 u=d*vec2(aspect,1.); float l=length(u); u/=l; c+=vec3(.8,.92,1.)*smoothstep(.72,.95,vn(u*(34.+l*1.5-uTime*5.)))*smoothstep(.42,.95,l)*rush*.22; } else c=texture2D(tDiffuse,vUv).rgb;
+            vec2 u=d*vec2(aspect,1.); float l=length(u); u/=l; c+=vec3(.8,.92,1.)*smoothstep(.72,.95,vn(u*(34.+l*1.5-uTime*5.)))*smoothstep(.42,.95,l)*rush*.22; } else c=calm(vUv);
           c=max(tone(c*1.12),0.); float g=dot(c,vec3(.2126,.7152,.0722)); c=max(mix(vec3(g),c,1.05),0.);
           c=mix(c*12.92,1.055*pow(c,vec3(1./2.4))-.055,step(.0031308,c)); g=clamp(dot(c,vec3(.3,.59,.11)),0.,1.);
           c=mix(c,c*c*(3.-2.*c),.24); c*=mix(vec3(.94,.99,1.08),vec3(1.012,1.003,.982),smoothstep(.1,.7,g));
@@ -124,6 +131,9 @@ export class HdView extends View {
     this.bloom.enabled = q.bloom > 0;
     if (q.bloom > 0 && q.bloom < 1) this.bloom.setSize(this.width * q.bloom, this.height * q.bloom);
     this.grade.uniforms.aspect.value = this.width / this.height;
+    this.grade.uniforms.px.value.set(1 / this.width, 1 / this.height).multiplyScalar(samples ? 0 : 1);
+    // Slow computers get the lighter plants closer to the camera.
+    this.scene.traverse((o) => { const l = (o as THREE.LOD).isLOD ? (o as THREE.LOD).levels[1] : undefined; if (l) l.distance = (l.object as THREE.Mesh).isMesh ? [720, 720, 600, 480, 400, 340][this.pace.level] : 1250; });
     this.camera.aspect = this.width / this.height;
     this.camera.updateProjectionMatrix();
   }
@@ -265,7 +275,7 @@ export class HdView extends View {
       this.clouds.add(c);
     }
     this.scene.add(this.clouds);
-    const bank = cloudSea((x, y) => map.height(x, y) * 1.15);
+    const bank = cloudSea((x, y) => map.height(x, y) * 1.15, map.props.filter((p) => !/tree|pine|rust|bush|rock|hay/.test(p.kind)));
     for (const piece of bank.sea) this.scene.add(new THREE.Mesh(piece, sea));
     for (const piece of bank.mist) this.scene.add(new THREE.Mesh(piece, mist));
     const soft = new THREE.Mesh(wispQuads(bank.wisps), wisp);

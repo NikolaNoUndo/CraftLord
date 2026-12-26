@@ -7,9 +7,12 @@ import { type GameMap, LAND } from '../map';
 import { PICK_COLOR } from '../sprites';
 import type { View } from '../view';
 import { COATS } from './models';
+import { drawPilot } from './pilot';
 
 const INK = '#161c20', CREAM = '#fbf4e2', CORAL = '#d9483b', GOLD = '#f2b134', DIM = '#8e8d84', NONE = '#2b343a';
-const FINE = '#35d3e8', WARN = '#ffb52e', BAD = '#ff4338', HEAL = '#86f59b';
+const FINE = '#35d3e8', BAD = '#ff4338';
+const PANEL = 90, TILT = 0.34; // your panel: height, and how much it leans
+const SHELL = '#0a0a0b', SLOT = '#3c3d40', GREY = '#77787c', READY = '#f4f4f1';
 const LEAN = 0.42; // how much the slanted ends lean, as a share of the height
 
 /** A pilot's colour, light enough to read on ink. */
@@ -47,9 +50,7 @@ const ICONS: Record<Icon, (c: CanvasRenderingContext2D) => void> = {
 };
 
 interface Row { y: number; score: number; pop: number; hp: number }
-interface Bit { x: number; y: number; vx: number; vy: number; r: number; left: number; col: string }
-const start = () => ({ hp: 1, lost: 1, lostWait: 0, last: -1, hit: 9, heal: 9, mix: [1, 0, 0], col: [53, 211, 232], low: 0, late: 0, boost: 1, drift: 1, roll: 1, gun: 1, ready: [9, 9, 9, 9], was: [1, 1, 1, 1], weapon: 'gun' as Weapon, weaponAge: 9, run: 0, runAge: 9, aim: -1, aimAge: 0, ring: 0, ringAt: 0, ringHit: 0, dead: 0, hint: '', hintAge: 0, second: -1, tick: 9, rear: 9, rearAt: undefined as unknown });
-type Mood = 'load' | 'full' | 'use' | 'off';
+const start = () => ({ hp: 1, lost: 1, lostWait: 0, last: -1, hit: 9, heal: 9, mix: [1, 0, 0], low: 0, late: 0, boost: 1, drift: 1, roll: 1, gun: 1, ready: [9, 9, 9, 9], was: [1, 1, 1, 1], weapon: 'gun' as Weapon, weaponAge: 9, run: 0, runAge: 9, aim: -1, aimAge: 0, ring: 0, ringAt: 0, ringHit: 0, dead: 0, hint: '', hintAge: 0, second: -1, tick: 9, rear: 9, rearAt: undefined as unknown });
 
 export class HudHd extends Hud {
   private u = 1;
@@ -57,7 +58,7 @@ export class HudHd extends Hud {
   private rows: (Row | undefined)[] = [];
   private feedY = new WeakMap<object, number>();
   private now = start();
-  private bits: Bit[] = []; // squares that fly off the life bar
+  private faces = new Map<string, HTMLCanvasElement>();
   private paints = new Map<string, CanvasGradient>();
   private land?: HTMLCanvasElement;
 
@@ -68,7 +69,7 @@ export class HudHd extends Hud {
     this.u = d * css; this.art.clear(); this.paints.clear();
     document.documentElement.style.setProperty('--u', css.toFixed(3) + 'px'); // buttons line up with the HUD
   }
-  reset() { super.reset(); this.rows = []; this.bits = []; this.now = start(); this.mark = this.pain = 0; }
+  reset() { super.reset(); this.rows = []; this.now = start(); this.mark = this.pain = 0; }
   fontReady() { super.fontReady(); this.art.clear(); }
 
   /** A flat little map in quiet colours, so the dots stand out. */
@@ -169,31 +170,6 @@ export class HudHd extends Hud {
   private icon(name: Icon, x: number, y: number, r: number, color: string) {
     const c = this.ctx;
     c.save(); c.translate(x, y); c.scale(r, r); c.fillStyle = c.strokeStyle = color; c.lineJoin = 'miter'; c.lineCap = 'butt'; ICONS[name](c); c.restore();
-  }
-  /** A skill: slanted key badge, then a power bar. Full always means ready. */
-  private power(name: string, key: string, x: number, y: number, w: number, h: number, v: number, mood: Mood, col: string, cuts: number, age: number, beat: number) {
-    const { ctx: c, u } = this, badge = 68 * u, bx = x + badge, bw = w - badge, s = h * LEAN, pop = Math.max(0, 1 - age / 0.3), lit = mood === 'full' || mood === 'use';
-    const tone = mood === 'off' ? BAD : col;
-    this.slash(x - 3 * u, y - 3 * u, w + 6 * u, h + 6 * u); c.fillStyle = INK; c.fill();
-    this.slash(x, y, badge - 1 * u, h); c.fillStyle = mood === 'use' ? col : mood === 'off' ? BAD : mood === 'full' ? CREAM : DIM; c.fill();
-    this.word(key, x + badge / 2 + 1 * u, y + h / 2, 12, INK, 'center');
-    c.save(); c.translate(bx - s + 5 * u, y); this.slash(0, 0, bw + s - 5 * u, h);
-    c.fillStyle = mood === 'off' ? '#45181a' : NONE; c.fill();
-    c.save(); c.clip();
-    const W = bw + s - 5 * u, X = s + (W - s) * unit(v);
-    this.fast(name, s + 9 * u, h / 2, 13, mood === 'off' ? '#ff9a90' : CREAM);
-    c.beginPath(); c.moveTo(0, 0); c.lineTo(X, 0); c.lineTo(X - s, h); c.lineTo(0, h); c.closePath(); c.clip();
-    c.fillStyle = mood === 'use' ? CREAM : this.paint('p' + tone + (lit ? 1 : 0), W, tone, mood === 'off' ? '#a3241f' : tone); c.globalAlpha = lit || mood === 'off' ? 1 : 0.62; c.fillRect(0, 0, W, h); c.globalAlpha = 1;
-    c.fillStyle = 'rgba(255,255,255,.28)'; c.fillRect(0, 0, W, h * 0.3);
-    if (pop > 0) { c.globalAlpha = pop; c.fillStyle = '#ffffff'; c.fillRect(0, 0, W, h); c.globalAlpha = 1; }
-    this.fast(name, s + 9 * u, h / 2, 13, mood === 'off' ? CREAM : INK);
-    c.restore();
-    c.lineWidth = 3 * u; c.strokeStyle = INK;
-    const free = s * 2 + 12 * u + this.wide(name, 13); // cuts keep clear of the word
-    for (let i = 1; i < cuts; i++) { const q = s + ((W - s) * i) / cuts; if (q < free) continue; c.beginPath(); c.moveTo(q, 0); c.lineTo(q - s, h); c.stroke(); }
-    this.slash(0, 0, W, h);
-    if (lit) this.neon(mood === 'use' ? CREAM : col, 2, mood === 'use' ? 1.4 : 0.8 + pop); else if (mood === 'off') this.neon(BAD, 2, beat); 
-    c.restore();
   }
   /** A frame with one thick side, cuts, dashes and small marks. The inside stays open. */
   private frame(x: number, y: number, w: number, h: number, main: string, accent: string) {
@@ -360,7 +336,7 @@ export class HudHd extends Hud {
     // Hints point at your plane; announcements hang under the clock.
     const hint = !me.alive ? '' : me.x < 0 || me.y < 0 || me.x > WORLD || me.y > WORLD ? 'VETAR TE VRAĆA' : me.hot ? 'PREGREJANO,|PUSTI OKIDAČ' : me.tired && me.input.drift ? 'DRIFT JE PRAZAN,|PUSTI SHIFT' : '';
     if (hint !== n.hint) { n.hint = hint; n.hintAge = 0; } else n.hintAge += dt;
-    if (hint) this.bubble(hint, m.x, Math.min(H - 96 * u, m.y + 118 * u), 18, spring(n.hintAge / 0.2), m.y > H * 0.45 ? pad + (W / u < 1000 ? 384 : 440) * u : 8 * u, W - pad - 176 * u, me.hot ? CORAL : GOLD);
+    if (hint) this.bubble(hint, m.x, Math.min(H - 96 * u, m.y + 118 * u), 18, spring(n.hintAge / 0.2), m.y > H * 0.45 ? pad + (W / u < 1000 ? 460 : 514) * u : 8 * u, W - pad - 176 * u, me.hot ? CORAL : GOLD);
     n.dead = me.alive ? 0 : n.dead + dt;
     if (!me.alive) {
       const k = spring(n.dead / 0.22), y = H * 0.4, w = (this.wide('OBOREN!', 58) + 100 * u) * k, h = 84 * u * k;
@@ -374,104 +350,141 @@ export class HudHd extends Hud {
     }
   }
 
-  /** Bottom left: the life bar, and under it a power bar for every skill. */
+  /** A path with rounded corners: x, y and radius of every corner. */
+  private bent(...p: [number, number, number][]) {
+    const c = this.ctx, n = p.length, a = p[n - 1], b = p[0];
+    c.beginPath(); c.moveTo((a[0] + b[0]) / 2, (a[1] + b[1]) / 2);
+    p.forEach(([x, y, r], i) => { const q = p[(i + 1) % n]; c.arcTo(x, y, q[0], q[1], r); });
+    c.closePath();
+  }
+  /** A slanted block with rounded corners from y0 to y1. Everything on the panel leans the same way: x is measured on its lower edge. */
+  private block(x: number, y0: number, w: number, y1: number, r: number) {
+    const a = (PANEL - y0) * TILT, b = (PANEL - y1) * TILT;
+    this.bent([x + a, y0, r], [x + w + a, y0, r], [x + w + b, y1, r], [x + b, y1, r]);
+  }
+  /** Fills the clipped bar between two shares of its length, with leaning ends. */
+  private span(x: number, w: number, a: number, b: number, fill: string | CanvasGradient) {
+    if (b - a < 0.002) return;
+    const c = this.ctx, s = PANEL * TILT, p = a <= 0 ? x - 9 : x + w * a, q = b >= 1 ? x + w + 9 : x + w * b;
+    c.fillStyle = fill; c.beginPath(); c.moveTo(p + s, 0); c.lineTo(q + s, 0); c.lineTo(q, PANEL); c.lineTo(p, PANEL); c.closePath(); c.fill();
+  }
+
+  /** Bottom left: pause, your pilot, life with the drift bar under it, and three skills. */
   private status(me: Plane, dt: number, near: (r: number) => number, x: number, bottom: number, time: number) {
-    const { ctx: c, u, now: n } = this, hp = me.alive ? me.hp / MAX_HP : 0, rh = 25 * u, rowB = bottom - rh, rowA = rowB - rh - 9 * u, top = rowA - 82 * u;
+    const { ctx: c, u, now: n } = this, hp = me.alive ? me.hp / MAX_HP : 0;
     // What just happened to the plane.
-    if (n.last < 0) { n.last = n.hp = n.lost = hp; }
-    const tight = this.canvas.width / u < 1000, w = (tight ? 262 : 318) * u, h = 36 * u, s = h * LEAN, spot = (v: number) => s + (w - s) * unit(v);
-    if (hp < n.last - 0.001) {
-      n.hit = 0; n.lostWait = 0.35;
-      for (let i = 0, k = Math.min(16, 6 + (n.last - hp) * 40); i < k; i++) this.bits.push({ x: spot(hp + (n.last - hp) * Math.random()) - s / 2, y: h * Math.random(), vx: (40 + Math.random() * 190) * u, vy: (-150 + Math.random() * 130) * u, r: (2 + Math.random() * 5) * u, left: 0.35 + Math.random() * 0.4, col: i % 3 ? '' : '#fff6d8' });
-      if (this.bits.length > 60) this.bits.splice(0, this.bits.length - 60);
-    } else if (hp > n.last + 0.001 && me.alive && n.last > 0) n.heal = 0;
+    if (n.last < 0) n.last = n.hp = n.lost = hp;
+    if (hp < n.last - 0.001) { n.hit = 0; n.lostWait = 0.45; } else if (hp > n.last + 0.001 && me.alive && n.last > 0) n.heal = 0;
     n.last = hp; n.hit += dt; n.heal += dt;
     n.hp = hp < n.hp ? hp : n.hp + (hp - n.hp) * near(7);
-    if ((n.lostWait -= dt) <= 0) n.lost = Math.max(n.hp, n.lost - dt * 0.7);
-    const bad = hp * MAX_HP < LOW_HP, warn = !bad && hp <= 0.6, healing = n.heal < 0.9, want = bad ? 2 : warn ? 1 : 0;
-    n.mix.forEach((v, i) => { n.mix[i] = v + ((i === want ? 1 : 0) - v) * near(16); });
-    const goal = healing ? HEAL : [FINE, WARN, BAD][want];
-    n.col.forEach((v, i) => { n.col[i] = v + (parseInt(goal.slice(1 + i * 2, 3 + i * 2), 16) - v) * near(20); });
-    const col = `rgb(${n.col.map(Math.round).join()})`, pulse = bad ? 0.5 + 0.5 * Math.sin(time * 9) : 0, flash = Math.max(0, 1 - n.hit / 0.26);
+    if ((n.lostWait -= dt) <= 0) n.lost = Math.max(n.hp, n.lost - dt * 0.55);
+    const bad = hp * MAX_HP < LOW_HP, warn = !bad && hp <= 0.6, healing = n.heal < 0.7, want = bad ? 2 : warn ? 1 : 0;
+    n.mix.forEach((v, i) => { n.mix[i] = v + ((i === want ? 1 : 0) - v) * near(12); });
+    const flash = Math.max(0, 1 - n.hit / 0.22), pulse = bad && me.alive ? 0.5 + 0.5 * Math.sin(time * 9) : 0;
 
-    const x0 = x + 92 * u, shake = flash * Math.sin(n.hit * 90) * 4 * u, y = top + 8 * u;
-    c.save(); c.translate(shake, 0);
-    this.plate(-20 * u, top, x0 + w + 38 * u, 72 * u, INK);
-    if (n.mix[2] > 0.02) { c.globalAlpha = n.mix[2] * (0.35 + 0.4 * pulse); this.plate(-20 * u, top, x0 + w + 38 * u, 72 * u, '#8f1d1a'); c.globalAlpha = 1; }
-    // Number, then a thick slanted mark in the colour of the state.
-    this.fast(String(Math.ceil(me.alive ? me.hp : 0)), x + 72 * u, top + 31 * u, 42 * (1 + flash * 0.12), flash > 0.5 ? CREAM : col, 'right');
-    this.word('HP', x + 63 * u, top + 60 * u, 11.5, CREAM, 'right'); c.fillStyle = col; for (let i = 0; i < 3; i++) c.fillRect(x + 4 * u + i * 11 * u, top + 58 * u, (i < 2 ? 8 : 14) * u, 4 * u);
-    this.slash(x0 - 13 * u, y - 1 * u, 21 * u, h + 2 * u); c.fillStyle = col; c.fill();
+    const tight = this.canvas.width / u < 1000, L = 146, bar = tight ? 268 : 322, R = L + bar, M = L + 124; // the bar gets thin at M
+    c.save(); c.translate(x + flash * Math.sin(n.hit * 80) * 3 * u, bottom - PANEL * u); c.scale(u, u);
+    const at = (px: number, y: number) => px + (PANEL - y) * TILT;
 
-    // The bar itself, with the pilot's name cut into its lower edge.
-    c.translate(x0, y);
-    const tag = this.wide(me.name, 13.5) + 26 * u, nl = 40 * u, nh = 15 * u, ns = nh * LEAN;
-    const shape = () => { c.beginPath(); c.moveTo(s, 0); c.lineTo(w, 0); c.lineTo(w - s, h); c.lineTo(nl + tag, h); c.lineTo(nl + tag + ns, h - nh); c.lineTo(nl + ns, h - nh); c.lineTo(nl, h); c.lineTo(0, h); c.closePath(); };
-    const part = (a: number, b: number, fill: string | CanvasGradient) => { const p = a <= 0 ? 0 : spot(a), q = spot(b); c.fillStyle = fill; c.beginPath(); c.moveTo(p, 0); c.lineTo(q, 0); c.lineTo(q - s, h); c.lineTo(a <= 0 ? 0 : p - s, h); c.closePath(); c.fill(); };
-    c.save(); shape(); c.fillStyle = '#0d1114'; c.fill(); c.clip();
-    if (n.lost > n.hp + 0.002) part(n.hp, n.lost, flash > 0 ? '#fff1cf' : '#ff7a5c');
-    if (healing && hp > n.hp + 0.004) part(n.hp, hp, HEAL);
-    if (n.hp > 0.002) {
-      const fills = [this.paint('fine', w, '#1f8dff', '#1fc3e6', '#3ee29a', '#b4f24d'), this.paint('warn', w, '#ffd23f', '#ff9d1f', '#ff7a1a'), this.paint('bad', w * 0.4, '#ff2a2a', '#ff6a3d')], first = n.mix.indexOf(Math.max(...n.mix));
-      part(0, n.hp, fills[first]);
-      n.mix.forEach((v, i) => { if (i !== first && v > 0.02) { c.globalAlpha = v; part(0, n.hp, fills[i]); c.globalAlpha = 1; } });
-      c.save(); c.beginPath(); c.moveTo(0, 0); c.lineTo(spot(n.hp), 0); c.lineTo(spot(n.hp) - s, h); c.lineTo(0, h); c.closePath(); c.clip();
-      c.fillStyle = 'rgba(255,255,255,.26)'; c.fillRect(0, 0, w, h * 0.24); c.fillStyle = 'rgba(8,14,20,.2)'; c.fillRect(0, h * 0.6, w, h);
-      // Light steps drift along the bar; quicker while healing.
-      const go = (time * (healing ? 1.6 : 0.16)) % 1;
-      for (let i = 0; i < 4; i++) { const q = (((i / 4 + go) % 1) * 1.3 - 0.15) * w, z = (i % 2 ? 26 : 44) * u; c.fillStyle = `rgba(255,255,255,${healing ? 0.38 : 0.13})`; this.slash(q, i % 2 ? h * 0.3 : 0, z, h * (i % 2 ? 0.7 : 0.5)); c.fill(); }
-      c.restore();
-    }
-    c.strokeStyle = 'rgba(13,17,20,.55)'; c.lineWidth = 2 * u;
-    for (let i = 1; i < 10; i++) { const q = spot(i / 10), a = i === 3 ? 1 : 0.42; c.beginPath(); c.moveTo(q, 0); c.lineTo(q - s * a, h * a); c.stroke(); } // the long mark is where it gets critical
+    // One black body with a step on the right, and a second one for the skills.
+    this.bent([at(-7, 0), 0, 13], [at(R + 9, 0), 0, 13], [at(R + 9, 54), 54, 11], [at(M + 24, 54), 54, 16], [at(M + 8, PANEL), PANEL, 13], [at(-7, PANEL), PANEL, 13]);
+    c.fillStyle = SHELL; c.fill();
+
+    // Pause: also a button, see pauseHit().
+    this.block(0, 7, 29, PANEL - 7, 6); c.fillStyle = GREY; c.fill();
+    c.fillStyle = SHELL; for (const q of [7.5, 17]) { const a = 25, b = PANEL - 25; c.beginPath(); c.moveTo(at(q, a), a); c.lineTo(at(q + 5.5, a), a); c.lineTo(at(q + 5.5, b), b); c.lineTo(at(q, b), b); c.closePath(); c.fill(); }
+    this.pauseBox = [x, bottom - PANEL * u, (29 + PANEL * TILT) * u, PANEL * u];
+
+    // Your pilot.
+    c.save(); this.block(36, 7, 100, PANEL - 7, 9); c.fillStyle = SLOT; c.fill(); c.clip();
+    const pic = this.pilotPicture(me.id, bad ? 1 : 0), jump = flash * 3;
+    c.drawImage(pic, 38, 7 + jump, 126, 76 + 4);
+    if (flash > 0) { c.globalAlpha = flash * 0.55; c.fillStyle = '#ff3b2e'; c.fillRect(30, 0, 150, PANEL); }
+    if (pulse > 0) { c.globalAlpha = pulse * 0.22; c.fillStyle = '#ff2a1f'; c.fillRect(30, 0, 150, PANEL); }
+    if (!me.alive) { c.globalAlpha = 0.62; c.fillStyle = SHELL; c.fillRect(30, 0, 150, PANEL); }
     c.restore();
-    shape(); this.neon(col, 2.5, bad ? 0.7 + pulse : healing ? 1.6 : 0.8 + flash);
-    this.fast(me.name, nl + tag / 2 + ns * 0.5, h - nh / 2 + 1.5 * u, 13.5, CREAM, 'center');
-    // Thin line with the state of the plane, ending in dashes.
-    const say = !me.alive ? 'OBOREN' : healing ? 'POPRAVKA' : bad ? 'KRITIČNO' : warn ? 'OŠTEĆEN' : 'SPREMAN', ly = h + 15 * u, sw = this.wide(say, 12.5), sx = w - s - 74 * u - sw;
-    c.fillStyle = col; c.fillRect(16 * u, ly - u, sx - 26 * u, 2 * u); this.word(say, sx, ly, 12.5, bad || healing ? col : CREAM);
-    c.fillStyle = col; for (const [q, l] of [[10, 9], [23, 9], [36, 22]]) c.fillRect(sx + sw + q * u, ly - u, l * u, 2 * u);
 
-    // The hit: a slanted flash where the bar now ends, and squares flying off.
-    const hx = spot(hp) - s / 2;
-    if (flash > 0) for (const [len, wide, lean, col2] of [[66, 15, 1, '#ffffff'], [48, 8, 1.9, '#ffe08a'], [36, 7, 0.1, col]] as [number, number, number, string][]) {
-      const L = len * u * (0.6 + 0.4 * out(n.hit / 0.08)), k = lean * LEAN; c.globalAlpha = flash;
-      this.poly(col2, hx + L * k, h / 2 - L, hx + wide * u * flash, h / 2, hx - L * k, h / 2 + L, hx - wide * u * flash, h / 2);
-    }
-    for (const b of this.bits) {
-      b.left -= dt; b.x += b.vx * dt; b.y += b.vy * dt; b.vy += 420 * u * dt; b.vx *= 1 - Math.min(1, 1.6 * dt);
-      if (b.left <= 0) continue;
-      c.globalAlpha = Math.min(1, b.left * 5); c.fillStyle = b.col || col; c.fillRect(b.x - b.r, b.y - b.r, b.r * 2, b.r * 2);
-    }
-    if (this.bits.length) this.bits = this.bits.filter((b) => b.left > 0);
-    if (healing) for (let i = 0; i < 4; i++) { // small plus signs rise while it mends
-      const q = unit(n.heal / 0.9 * 1.4 - i * 0.12), a = 5 * u, px = spot(hp) - s / 2 - i * 26 * u, py = -6 * u - q * 22 * u; if (q <= 0 || q >= 1) continue;
-      c.globalAlpha = 1 - q; c.fillStyle = HEAL; c.fillRect(px - a, py - a * 0.36, a * 2, a * 0.72); c.fillRect(px - a * 0.36, py - a, a * 0.72, a * 2);
-    }
-    c.globalAlpha = 1; c.restore();
+    // Life: thick at the start, thin where the drift bar begins.
+    c.save();
+    this.bent([at(L, 7), 7, 6], [at(R, 7), 7, 4], [at(R, 25), 25, 4], [at(M + 13, 25), 25, 12], [at(M - 5, 48), 48, 12], [at(L, 48), 48, 6]);
+    c.fillStyle = SLOT; c.fill(); c.clip();
+    this.span(L, bar, n.hp, n.lost, flash > 0.45 ? '#ffffff' : bad ? '#ffe3c2' : '#dd1f08');
+    const left = L + 20, fills = [this.paint('life', bar, '#7fce22', '#86d321', '#b4e712', '#e2fb00'), this.paint('worn', bar * 0.62, '#ff9a16', '#ffb31c', '#ffe436'), this.paint('low', bar * 0.34, '#ff2d1c', '#ff5a24', '#ff8f2e')];
+    // The gradients start at 0, so the picture is moved instead.
+    const draw = (fill: string | CanvasGradient) => { c.save(); c.translate(left, 0); this.span(L - left, bar, 0, n.hp, fill); c.restore(); }, first = n.mix.indexOf(Math.max(...n.mix));
+    if (n.hp > 0) { draw(fills[first]); n.mix.forEach((v, i) => { if (i !== first && v > 0.02) { c.globalAlpha = v; draw(fills[i]); c.globalAlpha = 1; } }); }
+    if (healing) { c.globalAlpha = 1 - n.heal / 0.7; this.span(L, bar, 0, Math.max(hp, n.hp), '#ffffff'); c.globalAlpha = 1; }
+    c.restore();
 
-    // Skills. Full = ready, so the guns show how cool they are.
-    const boost = me.boostLeft > 0 ? me.boostLeft / tune.boostTime : 1 - me.boostWait / Math.max(0.01, tune.boostDelay), roll = me.roll > 0 ? me.roll / ROLL.time : 1 - me.rollWait / ROLL.wait, gun = 1 - me.heat;
-    n.boost += (boost - n.boost) * near(24); n.drift += (me.stamina - n.drift) * near(20); n.roll += (roll - n.roll) * near(24); n.gun += (gun - n.gun) * near(24);
-    const mood = (use: boolean, off: boolean, full: boolean): Mood => (use ? 'use' : off ? 'off' : full ? 'full' : 'load');
-    const moods = [mood(me.boostLeft > 0, false, boost >= 1), mood(me.drifting, me.tired, me.stamina >= 0.99), mood(me.roll > 0, false, me.rollWait <= 0), mood(false, me.hot, me.heat < 0.02)];
-    moods.forEach((m, i) => { const ok = m === 'full' ? 1 : 0; if (ok && !n.was[i]) n.ready[i] = 0; else n.ready[i] += dt; n.was[i] = ok; });
-    const cw = (tight ? 178 : 203) * u, step = (rh + 9 * u) * LEAN, beat = 0.6 + 0.6 * Math.sin(time * 14), gx = x + cw + 6 * u;
-    this.power('BOOST', 'SPACE', x + step, rowA, cw, rh, n.boost, moods[0], '#36c5ff', 3, n.ready[0], beat);
-    this.power(me.tired ? 'PRAZAN' : 'DRIFT', 'SHIFT', x, rowB, cw, rh, n.drift, moods[1], GOLD, 2, n.ready[1], beat);
-    this.power('OKRET', 'Q', gx + step, rowA, cw, rh, n.roll, moods[2], '#b79bff', 1, n.ready[2], beat);
-    this.power(me.hot ? 'PREGREJAN' : 'TOP', 'E', gx, rowB, cw, rh, n.gun, moods[3], me.heat > 0.65 ? '#ff7a3d' : '#ffe9c0', 5, n.ready[3], beat);
+    // The number, on its own dark ground so it never fights with a colour.
+    this.plain(String(Math.ceil(me.alive ? me.hp : 0)) + ' / ' + MAX_HP, at(L + 3, 68), 68.5, 23.5, bad ? (pulse > 0.5 ? '#ff6a55' : '#ff9a8a') : '#ffffff');
 
-    // A found weapon: its own tag in its colour, with the seconds left.
+    // Drift, with a mark at half: an empty bar works again from there.
+    n.drift += (me.stamina - n.drift) * near(20);
+    const D = M + 19, dw = R - D;
+    c.save(); this.block(D, 30, dw, 48, 4); c.fillStyle = SLOT; c.fill(); c.clip();
+    c.save(); c.translate(D, 0); this.span(0, dw, 0, n.drift, me.tired ? '#7d3a4c' : this.paint('drift', dw + 20, '#8f76d6', '#a87bd8', '#ee6fb4')); c.restore();
+    if (me.drifting) { c.globalAlpha = 0.35; this.span(D, dw, 0, n.drift, '#ffffff'); c.globalAlpha = 1; }
+    c.restore();
+    this.plain('DRIFT', at(D + 8, 39), 39.5, 11, '#ffffff'); this.plain('SHIFT', at(R - 7, 39), 39.5, 10, 'rgba(255,255,255,.62)', 'right');
+    const mx = at(D + dw / 2, 39), wide = 4.4, on = !me.tired || Math.sin(time * 14) > 0;
+    c.beginPath(); c.moveTo(mx - wide, 28.5); c.lineTo(mx + wide, 28.5); c.lineTo(mx - wide, 49.5); c.lineTo(mx + wide, 49.5); c.closePath(); c.fillStyle = on ? '#e8230c' : '#ffffff'; c.strokeStyle = SHELL; c.lineWidth = 2.5; c.lineJoin = 'round'; c.stroke(); c.fill();
+
+    // Skills: white means ready, grey fills up while it loads.
+    const boost = me.boostLeft > 0 ? me.boostLeft / tune.boostTime : 1 - me.boostWait / Math.max(0.01, tune.boostDelay), roll = me.roll > 0 ? me.roll / ROLL.time : 1 - me.rollWait / ROLL.wait;
+    n.boost += (boost - n.boost) * near(24); n.roll += (roll - n.roll) * near(24); n.gun += (1 - me.heat - n.gun) * near(24);
+    const cells: [Icon, string, number, number, boolean, boolean, string][] = [
+      ['boost', 'SPACE', 1.55, n.boost, me.boostLeft > 0, me.boostLeft <= 0 && boost < 1, '#3fd0ff'], ['roll', 'Q', 1, n.roll, me.roll > 0, me.roll <= 0 && me.rollWait > 0, '#3fd0ff'], [me.weapon, 'E', 1, n.gun, false, me.hot, me.heat > 0.65 ? '#ff8a2e' : READY]];
+    const X = M + 25, room = R + 2 - X, one = (room - 10) / 3.55;
+    this.block(X - 6, 59, room + 13, PANEL, 9); c.fillStyle = SHELL; c.fill();
+    let cx = X;
+    cells.forEach(([icon, key, size, v, use, wait, tone], i) => {
+      const w = one * size, y0 = 64, y1 = PANEL - 5, my = (y0 + y1) / 2, gun = i === 2, hot = gun && me.hot;
+      if (!wait && !n.was[i]) n.ready[i] = 0; else n.ready[i] += dt;
+      n.was[i] = wait ? 0 : 1;
+      const pop = Math.max(0, 1 - n.ready[i] / 0.3), label = this.plainWide(key, 11), ix = at(cx + (w - 17 - label) / 2 + 6, my);
+      const marks = (col: string) => { this.icon(icon, ix, my, 6.6, col); this.plain(key, ix + 11.5, my + 0.5, 11, col); };
+      c.save(); this.block(cx, y0, w, y1, 4); c.fillStyle = hot && Math.sin(time * 14) > 0 ? '#7a1a10' : SLOT; c.fill(); c.clip();
+      marks('#c9cacd');
+      const s = PANEL * TILT, q = cx + w * unit(v) + (v >= 0.995 ? 9 : 0);
+      c.beginPath(); c.moveTo(cx - 9 + s, 0); c.lineTo(q + s, 0); c.lineTo(q, PANEL); c.lineTo(cx - 9, PANEL); c.closePath(); c.clip();
+      c.fillStyle = hot ? '#e8230c' : use ? tone : wait ? '#7f8187' : gun ? tone : READY; c.fillRect(cx - 9, 0, w + 60, PANEL);
+      if (pop > 0 && !gun) { c.globalAlpha = pop; c.fillStyle = '#3fd0ff'; c.fillRect(cx - 9, 0, w + 60, PANEL); c.globalAlpha = 1; }
+      marks(hot ? '#ffffff' : SHELL);
+      c.restore();
+      cx += w + 5;
+    });
+
+    // A found weapon: its own tag above, with the seconds left.
     if (me.weapon !== n.weapon) { n.weapon = me.weapon; n.weaponAge = 0; } else n.weaponAge += dt;
-    if (me.weapon === 'gun') return;
-    const k = out(n.weaponAge / 0.2), tint = PICK_COLOR[me.weapon], ending = me.weaponLeft < 2.5 && Math.sin(time * 16) > 0, ty = top - 44 * u, tw = 258 * u, tx = x - (1 - k) * 300 * u;
-    this.slash(tx - 3 * u, ty - 3 * u, tw + 6 * u, 40 * u); c.fillStyle = INK; c.fill();
-    this.slash(tx, ty, 54 * u, 34 * u); c.fillStyle = tint; c.fill(); this.icon(me.weapon, tx + 27 * u, ty + 17 * u, 12 * u, CREAM);
-    this.fast(WEAPONS[me.weapon], tx + 64 * u, ty + 11.5 * u, 16); this.fast(String(Math.ceil(me.weaponLeft)), tx + tw - 18 * u, ty + 17 * u, 24, ending ? BAD : CREAM, 'right');
-    this.blocks(tx + 60 * u, ty + 23 * u, 140 * u, 6 * u, 9, me.weaponLeft / WEAPON_TIME, ending ? BAD : tint, NONE, 0, 2);
-    this.slash(tx, ty, tw, 34 * u); this.neon(ending ? BAD : tint, 2, 0.8);
+    if (me.weapon !== 'gun') {
+      const k = out(n.weaponAge / 0.2), tint = PICK_COLOR[me.weapon], ending = me.weaponLeft < 2.5 && Math.sin(time * 16) > 0, h = 44, W = 214;
+      c.translate(PANEL * TILT - (1 - k) * 320, -h - 7); // carries on along the slant of the panel
+      const go = (y: number) => (h - y) * TILT, slab = (a: number, y0: number, w: number, y1: number, r: number) => this.bent([a + go(y0), y0, r], [a + w + go(y0), y0, r], [a + w + go(y1), y1, r], [a + go(y1), y1, r]);
+      slab(-4, 0, W + 8, h, 11); c.fillStyle = SHELL; c.fill();
+      slab(2, 6, 40, h - 6, 5); c.fillStyle = tint; c.fill(); this.icon(me.weapon, 22 + go(h / 2), h / 2, 11, '#ffffff');
+      this.plain(WEAPONS[me.weapon], 51 + go(15), 15, 16, '#ffffff'); this.plain(String(Math.ceil(me.weaponLeft)), W - 8 + go(20), 20, 24, ending ? '#ff6a55' : '#ffffff', 'right');
+      c.save(); slab(49, 28, 118, h - 7, 3); c.fillStyle = SLOT; c.fill(); c.clip(); c.fillStyle = ending ? '#e8230c' : tint; c.fillRect(49, 0, (118 + go(28)) * unit(me.weaponLeft / WEAPON_TIME), h); c.restore();
+    }
+    c.restore();
   }
+  /** Upright text in panel units (the panel is already scaled). */
+  private plain(s: string, x: number, y: number, size: number, color: string, align: CanvasTextAlign = 'left') {
+    const c = this.ctx; c.font = `700 ${size}px Jost, "Century Gothic", sans-serif`; c.letterSpacing = size * 0.02 + 'px'; c.textBaseline = 'alphabetic';
+    c.textAlign = align; c.fillStyle = color; c.fillText(s, x, y + size * 0.35);
+  }
+  private plainWide(s: string, size: number) { const c = this.ctx; c.font = `700 ${size}px Jost, "Century Gothic", sans-serif`; c.letterSpacing = size * 0.02 + 'px'; return c.measureText(s).width; }
+  private pilotPicture(id: number, mood: number) {
+    const key = id + '_' + mood, k = Math.max(1, Math.ceil(this.u * 2)) , was = this.faces.get(key);
+    if (was && was.width === 126 * k) return was;
+    const a = document.createElement('canvas'); a.width = 126 * k; a.height = 80 * k;
+    const x = a.getContext('2d')!; x.scale(k, k); drawPilot(x, COATS[id % COATS.length], mood > 0);
+    this.faces.set(key, a);
+    return a;
+  }
+  private pauseBox = [0, 0, 0, 0];
+  /** Is this spot (in screen pixels) on the pause button? */
+  pauseHit(x: number, y: number) { const k = this.canvas.width / Math.max(1, this.canvas.clientWidth), [a, b, w, h] = this.pauseBox; return x * k > a && x * k < a + w && y * k > b && y * k < b + h; }
 
   /** Top left: everybody in order. Rows slide when the order changes. */
   private board(sim: Sim, me: Plane, dt: number, near: (r: number) => number, x: number) {

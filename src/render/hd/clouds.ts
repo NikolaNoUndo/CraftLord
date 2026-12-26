@@ -46,15 +46,26 @@ const globe = (detail: number) => mergeVertices(new THREE.IcosahedronGeometry(1,
 
 /** The clouds round the map, in pieces so that what is off screen costs nothing.
  *  `mist` is the thin edge that spills over the land, `sea` is everything solid. */
-export function cloudSea(land: (x: number, y: number) => number) {
-  const REACH = 2100, IN = -110, at: number[] = [];
-  for (let x = -REACH; x < WORLD + REACH;) { at.push(x); const o = Math.max(-x, x - WORLD); x += o > 300 ? 12 + (o - 300) * 0.06 : o > IN ? 11 : 17; }
+export function cloudSea(land: (x: number, y: number) => number, keep: { x: number; y: number }[]) {
+  const REACH = 2100, IN = -110, BAY = 360, at: number[] = [];
+  for (let x = -REACH; x < WORLD + REACH;) { at.push(x); const o = Math.max(-x, x - WORLD); x += o > 300 ? 12 + (o - 300) * 0.06 : o > IN - BAY ? 12 : 19; }
   const N = at.length, P = new Float32Array(N * N * 3), O = new Float32Array(N * N), edge = (v: number) => Math.min(WORLD, Math.max(0, v));
-  const outside = (x: number, z: number) => { const a = Math.max(-x, x - WORLD), b = Math.max(-z, z - WORLD); return a > 0 && b > 0 ? Math.hypot(a, b) : Math.max(a, b); };
+  const beyond = (x: number, z: number) => { const a = Math.max(-x, x - WORLD), b = Math.max(-z, z - WORLD); return a > 0 && b > 0 ? Math.hypot(a, b) : Math.max(a, b); };
+  // The shore wanders: clouds roll far over the land here and stay back there, but never over a building.
+  const outside = (x: number, z: number) => {
+    const o = beyond(x, z);
+    if (o < IN - BAY - 40 || o > 300) return o;
+    let free = 1;
+    for (const p of keep) { const d = Math.hypot(p.x - x, p.y - z); if (d < 260) free = Math.min(free, smooth(90, 260, d)); }
+    // Big bays, round lobes like the clouds themselves, and stray patches a little further in.
+    const wide = 150 * smooth(0.36, 0.76, soft(x / 340 + 3, z / 340 + 8)), lobes = 95 * puffs(x / 165 + 4, 0.5, z / 165) + 60 * puffs(x / 74, 0.5, z / 74 + 6) + 30 * soft(x / 38, z / 38 + 31);
+    const stray = 210 * smooth(0.6, 0.86, soft(x / 105 + 50, z / 105 + 17)) * smooth(-480, -300, o);
+    return o + ((wide + lobes - 25) * smooth(-420, -120, o) + stray) * free * smooth(300, 60, o);
+  };
   // 1. The low sea: long swells with valleys between them, and puffs on top.
   const swell = (x: number, z: number) => {
     const o = outside(x, z), s = rough(x / 230 + 40, z / 230 + 11), near = 14 + 58 * s + puffs(x / 125, 0.5, z / 125) * 36, deep = -95 + 190 * s + puffs(x / 190, 0.5, z / 190) * 62;
-    return (o < 40 ? Math.max(0, land(edge(x), edge(z))) * (1 - smooth(-10, 40, o)) : 0) + mix(-9, mix(near, deep, smooth(120, 420, o)), smooth(IN, 75, o));
+    return Math.max(0, land(edge(x), edge(z))) * (1 - smooth(-10, 40, beyond(x, z))) + mix(7, mix(near, deep, smooth(120, 420, o)), smooth(IN, 75, o));
   };
   for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
     const n = j * N + i, x = at[i], z = at[j], o = O[n] = outside(x, z);

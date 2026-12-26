@@ -209,6 +209,11 @@ controls.onKey = (c) => {
   else if (c === 'KeyC') { if (view) view.chase = !view.chase; }
   else if (c === 'KeyM') sound.mute();
 };
+// The pause mark on the HD panel is also a button.
+$('stage').addEventListener('pointerdown', (e) => {
+  if (e.button || hud !== smoothHud || state !== 'play' || !smoothHud.pauseHit(e.clientX, e.clientY)) return;
+  e.stopPropagation(); setState('pause');
+}, true);
 addEventListener('blur', () => { if (state === 'play') setState('pause'); });
 void document.fonts.load('8px "Press Start 2P"', 'AČĆ').then(() => pixelHud.fontReady());
 void Promise.all([700, 900].map((w) => document.fonts.load(`${w} 20px Jost`, 'AČĆ'))).then(() => smoothHud.fontReady());
