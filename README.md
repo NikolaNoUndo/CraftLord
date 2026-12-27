@@ -59,7 +59,7 @@ U Podešavanjima je Grafika: **Auto** meri računar i sam bira, **Oštro** uvek 
 - `src/sim/bot.ts`: botovi; pritiskaju iste komande kao igrač
 - `src/render/`: crtanje
   - `hd.ts` prikaz i kamera, `view.ts` praćenje aviona, `kit.ts` svetlo, `land.ts` teren i voda, `green.ts` šume, `village.ts` zgrade
-  - `models.ts` avioni i cepelin, `clouds.ts` zapreminski oblaci, `pilot.ts` 3D pilot na panelu, `effects.ts` eksplozije i dim, `hud.ts` HUD
+  - `models.ts` avioni i cepelin, `clouds.ts` zapreminski oblaci, `effects.ts` eksplozije i dim, `hud.ts` HUD
   - `map.ts` raspored mape (reka, putevi, sela, njive su na vrhu fajla), `pace.ts` kvalitet prema brzini računara
 - `src/net/`: partija preko mreže. `link.ts` veza, `match.ts` domaćin i gost, `pack.ts` pakovanje stanja
 - `test/net.test.ts`: partija preko dobre i loše mreže

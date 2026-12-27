@@ -287,7 +287,6 @@ export class Hud {
       c.globalAlpha = 1;
     }
 
-    this.face3d = view.portrait;
     this.status(me, dt, near, pad, H - pad, sim.left);
     this.board(sim, me, dt, near, pad);
     if (this.land) this.map(sim, me, W - pad, H - pad - 40 * u);
@@ -355,7 +354,7 @@ export class Hud {
     // Hints point at your plane; announcements hang under the clock.
     const hint = !me.alive ? '' : me.x < 0 || me.y < 0 || me.x > WORLD || me.y > WORLD ? 'VETAR TE VRAĆA' : me.hot ? 'PREGREJANO,|PUSTI OKIDAČ' : me.tired && me.input.drift ? 'DRIFT JE PRAZAN,|PUSTI SHIFT' : '';
     if (hint !== n.hint) { n.hint = hint; n.hintAge = 0; } else n.hintAge += dt;
-    if (hint) this.bubble(hint, m.x, Math.min(H - 96 * u, m.y + 118 * u), 18, spring(n.hintAge / 0.2), m.y > H * 0.45 ? pad + 330 * u : 8 * u, W - pad - 176 * u, me.hot ? CORAL : GOLD);
+    if (hint) this.bubble(hint, m.x, Math.min(H - 96 * u, m.y + 118 * u), 18, spring(n.hintAge / 0.2), m.y > H * 0.45 ? pad + 306 * u : 8 * u, W - pad - 176 * u, me.hot ? CORAL : GOLD);
     n.dead = me.alive ? 0 : n.dead + dt;
     if (!me.alive) {
       const k = spring(n.dead / 0.22), y = H * 0.4, w = (this.wide('OBOREN!', 58) + 100 * u) * k, h = 84 * u * k;
@@ -401,7 +400,7 @@ export class Hud {
     n.mix.forEach((v, i) => { n.mix[i] = v + ((i === want ? 1 : 0) - v) * near(12); });
     const flash = Math.max(0, 1 - n.hit / 0.22), pulse = bad && me.alive ? 0.5 + 0.5 * Math.sin(time * 9) : 0;
 
-    const L = 146, bar = 262, R = L + bar, M = L + 112; // the bar gets thin at M
+    const L = 112, bar = 262, R = L + bar, M = L + 112; // the bar gets thin at M
     c.save(); c.translate(x + flash * Math.sin(n.hit * 80) * 3 * u, bottom - PANEL * u); c.scale(u, u);
     const at = (px: number, y: number) => px + (PANEL - y) * TILT;
 
@@ -414,19 +413,13 @@ export class Hud {
     c.fillStyle = SHELL; for (const q of [7.5, 17]) { const a = 25, b = PANEL - 25; c.beginPath(); c.moveTo(at(q, a), a); c.lineTo(at(q + 5.5, a), a); c.lineTo(at(q + 5.5, b), b); c.lineTo(at(q, b), b); c.closePath(); c.fill(); }
     this.pauseBox = [x, bottom - PANEL * u, (29 + PANEL * TILT) * u, PANEL * u];
 
-    // Your pilot.
-    c.save(); this.block(36, 7, 100, PANEL - 7, 9); c.fillStyle = SLOT; c.fill(); c.clip();
-    const pic = this.face3d!(me.id, bad), jump = flash * 3;
-    c.imageSmoothingQuality = 'high'; c.drawImage(pic, 36, 6 + jump, 126, 80);
-    if (flash > 0) { c.globalAlpha = flash * 0.55; c.fillStyle = '#ff3b2e'; c.fillRect(30, 0, 150, PANEL); }
-    if (pulse > 0) { c.globalAlpha = pulse * 0.22; c.fillStyle = '#ff2a1f'; c.fillRect(30, 0, 150, PANEL); }
-    if (!me.alive) { c.globalAlpha = 0.62; c.fillStyle = SHELL; c.fillRect(30, 0, 150, PANEL); }
+    // The number from your wings on the colour of your plane, so you know it from afar.
+    const coat = COATS[me.id % COATS.length].main, [cr, cg, cb] = [1, 3, 5].map((i) => parseInt(coat.slice(i, i + 2), 16));
+    c.save(); this.block(36, 7, 66, PANEL - 7, 9); c.fillStyle = coat; c.fill(); c.clip();
+    if (!me.alive) { c.globalAlpha = 0.6; c.fillStyle = SHELL; c.fillRect(0, 0, 170, PANEL); c.globalAlpha = 1; }
+    else if (flash > 0) { c.globalAlpha = flash * 0.8; c.fillStyle = '#ffffff'; c.fillRect(0, 0, 170, PANEL); c.globalAlpha = 1; }
+    this.plain(String(NUMBER[me.id % NUMBER.length]), at(69, PANEL / 2), PANEL / 2 + 1, 66, cr * 0.3 + cg * 0.59 + cb * 0.11 > 150 && me.alive ? SHELL : '#ffffff', 'center');
     c.restore();
-
-    // The number painted on the wings, so you know your own plane from afar.
-    const num = String(NUMBER[me.id % NUMBER.length]);
-    this.block(33, PANEL - 41, 36, PANEL - 5, 7); c.fillStyle = SHELL; c.fill();
-    this.plain(num, at(51, PANEL - 23), PANEL - 22.5, 33, READY, 'center');
 
     // Life: thick at the start, thin where the drift bar begins.
     c.save();
@@ -500,7 +493,6 @@ export class Hud {
     const c = this.ctx; c.font = `700 ${size}px Jost, "Century Gothic", sans-serif`; c.letterSpacing = size * 0.02 + 'px'; c.textBaseline = 'alphabetic';
     c.textAlign = align; c.fillStyle = color; c.fillText(s, x, y + size * 0.35);
   }
-  private face3d?: HdView['portrait'];
   private pauseBox = [0, 0, 0, 0];
   /** Is this spot (in screen pixels) on the pause button? */
   pauseHit(x: number, y: number) { const k = this.canvas.width / Math.max(1, this.canvas.clientWidth), [a, b, w, h] = this.pauseBox; return x * k > a && x * k < a + w && y * k > b && y * k < b + h; }

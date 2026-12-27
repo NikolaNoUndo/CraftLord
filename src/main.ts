@@ -165,7 +165,6 @@ const online = () => !!(host || guest);
 const status = (text = '') => { $('status').textContent = text; };
 function sit(p: typeof me) {
   me = p; autopilot = new Bot(sim, me, 0.7);
-  view?.portrait(me.id, false); view?.portrait(me.id, true);
 }
 /** Back to the title and to a sky with bots only. */
 function quit(why = '') {

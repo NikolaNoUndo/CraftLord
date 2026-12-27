@@ -18,7 +18,6 @@ import { type Land, makeLand } from './land';
 import { COATS, type Craft, airship, balloon, buildings, craft, crateBox, crateMaterial, sails, wave } from './models';
 import { wallMaterial } from './village';
 import { LEVELS, Pace } from './pace';
-import { renderPilot } from './pilot';
 
 const CHUNK = 320; // props are grouped, so what is off screen costs nothing
 const SHADOW = 1180; // width of the area with sun shadows
@@ -203,7 +202,6 @@ export class HdView extends View {
       composer.render = render; composer.renderToScreen = false;
       composer.render(0);
       for (const o of hidden) o.frustumCulled = true;
-      this.portrait(me.id, false); this.portrait(me.id, true);
     } finally {
       composer.render = render; composer.renderToScreen = true;
       gl.setRenderTarget(null); keep();
@@ -350,14 +348,6 @@ export class HdView extends View {
     this.camera.rotateZ(-this.lean * 0.13 + sx * 0.0035);
     this.camera.updateMatrixWorld();
   }
-  private faces = new Map<string, HTMLCanvasElement>();
-  /** The pilot for the panel, rendered once for each mood. */
-  portrait = (id: number, hurt: boolean) => {
-    const key = id + (hurt ? '!' : '');
-    let c = this.faces.get(key);
-    if (!c) this.faces.set(key, (c = renderPilot(this.gl, this.scene.environment, COATS[id % COATS.length], hurt)));
-    return c;
-  };
   zepHit() { this.zepFlash = 1; }
 
   // ---- drawing ----------------------------------------------------------------
