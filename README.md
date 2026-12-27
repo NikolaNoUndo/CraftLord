@@ -15,7 +15,7 @@ npm run dev
 
 Partija traje 3 minuta, a pobeđuje ko ima najviše poena.
 
-- Obaranje 100, pomoć 40, cepelin 300. Svako obaranje bez pada diže vrednost sledećeg za 25%, najviše do x3.
+- Obaranje 100, pomoć 40, cepelin 300. Svako obaranje bez pada diže vrednost sledećeg za 25%, najviše do x3. Ko obori cepelin dobija i pun život i 15 sekundi duplo jače metke.
 - Metak iz blizine pravi veću štetu, a pogodak u rep još 50% veću. Sudar šteti obojici.
 - Puške se greju. Hlade se samo dok ne držiš okidač.
 - Kočnica (S) pravi mnogo oštriju krivinu.
