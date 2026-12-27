@@ -40,7 +40,7 @@ test('the level is remembered, and broken storage is harmless', () => {
   const s = memory(), p = new Pace(s);
   run(p, 60, gpu(0.05));
   expect(new Pace(s).level).toBe(p.level);
-  s.setItem('craftlord-quality-2', '{oops'); expect(new Pace(s).level).toBe(0);
+  s.setItem('craftlord-quality-3', '{oops'); expect(new Pace(s).level).toBe(0);
 });
 test('an extremely slow computer lands on the cheapest level', () => {
   const p = new Pace(memory());

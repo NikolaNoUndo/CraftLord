@@ -8,7 +8,7 @@ export const lin = (hex: string) => new THREE.Color(hex).convertSRGBToLinear();
 export const L = (hex: string) => { const c = lin(hex); return `vec3(${c.r.toFixed(4)},${c.g.toFixed(4)},${c.b.toFixed(4)})`; };
 
 export const SUN = new THREE.Vector3(-0.68, 0.62, 0.38).normalize();
-export const uniforms = { uTime: { value: 0 }, uSun: { value: SUN }, uHaze: { value: 1 / 2600 }, uPlain: { value: 0 }, uSoft: { value: softNoise() } };
+export const uniforms = { uTime: { value: 0 }, uSun: { value: SUN }, uHaze: { value: 1 / 2600 }, uPlain: { value: 0 }, uEasy: { value: 0 }, uSoft: { value: softNoise() } };
 
 /** Soft noise in four layers as a picture that repeats every 16 cells: looking it up is
  *  far cheaper than working it out again for every pixel of the land. */
@@ -30,7 +30,7 @@ function softNoise() {
 }
 
 export const GLSL = /* glsl */ `
-  uniform float uTime, uHaze, uPlain; uniform vec3 uSun; uniform sampler2D uSoft;
+  uniform float uTime, uHaze, uPlain, uEasy; uniform vec3 uSun; uniform sampler2D uSoft;
   float h21(vec2 p){ p=fract(p*vec2(.1031,.1030)); p+=dot(p,p.yx+33.33); return fract((p.x+p.y)*p.x); }
   float vn(vec2 p){ vec2 i=floor(p),f=fract(p); f=f*f*f*(f*(f*6.-15.)+10.);
     return mix(mix(h21(i),h21(i+vec2(1,0)),f.x),mix(h21(i+vec2(0,1)),h21(i+vec2(1,1)),f.x),f.y); }
@@ -114,4 +114,21 @@ export function picture(w: number, h: number, draw: (c: CanvasRenderingContext2D
   t.colorSpace = THREE.SRGBColorSpace;
   t.anisotropy = 8;
   return t;
+}
+
+/** A lighter copy for slow computers: points closer together than `cell` become one. */
+export function thin(g: THREE.BufferGeometry, cell: number) {
+  const p = g.attributes.position, names = Object.keys(g.attributes), sum = new Map<string, { n: number; v: number[][]; at: number }>(), of: { at: number }[] = [];
+  for (let i = 0; i < p.count; i++) {
+    const kind = g.attributes.kind ? g.attributes.kind.getX(i) : 0, c = g.attributes.color, key = [p.getX(i) / cell, p.getY(i) / cell, p.getZ(i) / cell].map(Math.round).join() + '|' + kind + (c ? '|' + Math.round(c.getX(i) * 9) + Math.round(c.getY(i) * 9) : '');
+    let s = sum.get(key);
+    if (!s) sum.set(key, (s = { n: 0, v: names.map((k) => new Array(g.attributes[k].itemSize).fill(0)), at: sum.size }));
+    s.n++; names.forEach((k, a) => { for (let q = 0; q < s!.v[a].length; q++) s!.v[a][q] += g.attributes[k].getComponent(i, q); });
+    of.push(s);
+  }
+  const out = new THREE.BufferGeometry(), all = [...sum.values()], ix = g.index, idx: number[] = [], n = ix ? ix.count : p.count, at = (i: number) => of[ix ? ix.getX(i) : i].at;
+  names.forEach((k, a) => out.setAttribute(k, new THREE.BufferAttribute(new Float32Array(all.flatMap((s) => { const v = s.v[a].map((x) => x / s.n); if (k !== 'normal') return v; const l = Math.hypot(...v) || 1; return v.map((x) => x / l); })), g.attributes[k].itemSize)));
+  for (let i = 0; i < n; i += 3) { const a = at(i), b = at(i + 1), c = at(i + 2); if (a !== b && b !== c && a !== c) idx.push(a, b, c); }
+  out.setIndex(idx);
+  return out;
 }

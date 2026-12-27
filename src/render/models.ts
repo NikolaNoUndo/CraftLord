@@ -7,7 +7,7 @@ import { ZEP } from '../sim/config';
 import type { PickupKind } from '../sim/sim';
 import { noise } from './noise';
 import { PICK_COLOR } from './colors';
-import { type Paint, type V3, dress, lathe, lin, model, part, picture } from './kit';
+import { type Paint, type V3, dress, lathe, lin, model, part, picture, thin } from './kit';
 
 const rbox = (w: number, h: number, d: number, r = 0.4) => new RoundedBoxGeometry(w, h, d, 2, Math.min(r, w / 2.1, h / 2.1, d / 2.1));
 const cyl = (a: number, b: number, h: number, seg = 20) => new THREE.CylinderGeometry(a, b, h, seg);
@@ -389,9 +389,9 @@ function planeShape() {
 }
 const once = <T>(make: () => T) => { let v: T | undefined; return () => (v ??= make()); };
 const lit = (hex: string, k: number): Paint => () => lin(hex).multiplyScalar(k);
-const shape = once(planeShape);
+const shape = once(planeShape), shapeLight = once(() => thin(shape(), 0.7));
 const bulbs = once(() => model(part(orb(0.3, 10), lit('#fff1d0', 3), [0, 2.35, 16.2]), ...[-1, 1].map((s) => part(orb(0.42, 12), lit(s < 0 ? '#ff4a3a' : '#5dff8a', 3.2), [s * 17.9, UP.y + 0.7, -3.8]))));
-const headOnce = once(headShape);
+const headOnce = once(headShape), headLight = once(() => thin(headOnce(), 0.5));
 const screen = once(() => new THREE.CylinderGeometry(2.2, 2.9, 2.6, 24, 1, true, Math.PI * 0.52, Math.PI * 0.96).rotateX(0.62).translate(0, 5.7, 1.5));
 const glassy = once(() => dress(new THREE.MeshPhysicalMaterial({ color: '#cfeaff', roughness: 0.05, transparent: true, opacity: 0.3, side: THREE.DoubleSide, depthWrite: false, envMapIntensity: 1.1 }), { key: 'glass', clouds: false }));
 
@@ -399,6 +399,8 @@ export interface Craft {
   root: THREE.Group; tilt: THREE.Group; prop: THREE.Object3D; head: THREE.Object3D; paint: THREE.MeshPhysicalMaterial; scarf: THREE.Mesh; lamps: THREE.MeshBasicMaterial;
   /** Call every frame before `paint.emissive` takes the light of explosions. Shows a fresh hit (0-1), the shield (0-1) and how much health is left (0-100). */
   mood(hit: number, shield: number, hp: number): void;
+  /** Simpler shapes for slow computers. */
+  light(on: boolean): void;
 }
 export function craft(i: number): Craft {
   const k = i % COATS.length, l = COATS[k], root = new THREE.Group(), tilt = new THREE.Group(), cloth = l.light;
@@ -414,7 +416,7 @@ export function craft(i: number): Craft {
   tilt.rotation.order = 'YXZ';
   tilt.add(ship, head, glow, glass, prop, scarf);
   root.add(tilt);
-  return { root, tilt, prop, head, paint, scarf, lamps, mood: (hit, guard, hp) => { paint.emissive.setScalar(0); fx.set(hit, guard, Math.min(1, Math.max(0, 1 - hp / 90))); } };
+  return { root, tilt, prop, head, paint, scarf, lamps, light: (on) => { ship.geometry = on ? shapeLight() : shape(); head.geometry = on ? headLight() : headOnce(); }, mood: (hit, guard, hp) => { paint.emissive.setScalar(0); fx.set(hit, guard, Math.min(1, Math.max(0, 1 - hp / 90))); } };
 }
 /** The scarf is a strip of cloth in the wind. */
 export function wave(scarf: THREE.Mesh, time: number, bend: number) {
@@ -454,7 +456,8 @@ export function airship() {
   for (const s of [-1, 1]) for (let i = 0; i < 5; i++) panes.push(part(rbox(0.6, 2.7, 3.5, 0.24), warm, [s * 5.6, -20.9, -15.4 + i * 5.4]));
   root.add(solid, new THREE.Mesh(model(...panes), new THREE.MeshBasicMaterial({ vertexColors: true })));
   const props = [-21, 21].map((x) => { const p = spinner(8.4); p.position.set(x, -11, 19.3); root.add(p); return p; });
-  return { root, paint, props, worn: (hp: number) => { fx.z = Math.max(0, 1 - hp / ZEP.hp) * 0.74; } };
+  const whole = solid.geometry; let lighter: THREE.BufferGeometry | undefined;
+  return { root, paint, props, light: (on: boolean) => { solid.geometry = on ? (lighter ??= thin(whole, 1.1)) : whole; }, worn: (hp: number) => { fx.z = Math.max(0, 1 - hp / ZEP.hp) * 0.74; } };
 }
 
 // ---- crates ----------------------------------------------------------------

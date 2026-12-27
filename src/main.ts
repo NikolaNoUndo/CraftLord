@@ -365,6 +365,7 @@ function advance(real: number) {
       }
       react(view);
     }
+    host?.send(); guest?.send();
     if (endWait > 0 && (endWait -= real) <= 0) finish();
   }
   if (document.hidden) return;
@@ -377,7 +378,7 @@ function advance(real: number) {
 }
 function frame(now: number) {
   requestAnimationFrame(frame);
-  const dt = Math.min(0.1, Math.max(0, (now - last) / 1000));
+  const dt = Math.min(online() ? 0.3 : 0.1, Math.max(0, (now - last) / 1000)); // alone the game may slow down, with friends it must keep up
   last = now;
   advance(dt);
 }

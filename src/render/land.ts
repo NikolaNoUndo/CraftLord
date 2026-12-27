@@ -307,7 +307,7 @@ function paintGround(gl: THREE.WebGLRenderer, tex: Record<string, THREE.IUniform
   return dress(new THREE.MeshLambertMaterial(), {
     key: 'land-plain', uniforms: { painted: { value: t.texture }, grain: tex.grain, relief: tex.relief }, head: 'uniform sampler2D painted,grain,relief;',
     color: `vec2 w=wp.xz; vec3 c=texture2D(painted,w/${SIZE}).rgb; float near=1.-smoothstep(350.,900.,length(wv)); c*=c*(1.+(texture2D(grain,w.yx/17.).b-.5)*.34*near); diffuseColor.rgb=c;`,
-    normal: 'vec2 bump=(texture2D(relief,w/150.).rg-.5)*.5+(texture2D(relief,w/34.+.3).rg-.5)*.6*near; normal=normalize(normal-(viewMatrix*vec4(bump.x,0.,bump.y,0.)).xyz);',
+    normal: 'vec2 bump=(texture2D(relief,w/150.).rg-.5)*.5+(uEasy>.5?vec2(0.):texture2D(relief,w/34.+.3).rg-.5)*.6*near; normal=normalize(normal-(viewMatrix*vec4(bump.x,0.,bump.y,0.)).xyz);',
   });
 }
 

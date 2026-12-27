@@ -99,7 +99,7 @@ async function openRoom(code: string, hosting: boolean) {
 type Conn = import('peerjs').DataConnection;
 class PeerLink extends Base {
   readonly id: string;
-  private box: [string, unknown][] = []; private left: string[] = []; private last = ''; private again = 0; private gone = false; private conns = new Map<string, Conn>();
+  private box: [string, unknown][] = []; private left: string[] = []; private last = ''; private gone = false; private conns = new Map<string, { c: Conn; fast?: RTCDataChannel }>();
   constructor(private peer: import('peerjs').Peer, private hosting: boolean, host?: Conn) {
     super();
     this.id = peer.id;
@@ -109,14 +109,27 @@ class PeerLink extends Base {
     peer.on('disconnected', () => { if (!this.gone) setTimeout(() => { if (!this.gone && !peer.destroyed) peer.reconnect(); }, 2000); });
   }
   private take(c: Conn) {
-    this.conns.set(c.peer, c);
-    c.on('data', (d) => { if (this.box.length < 600) this.box.push([c.peer, d]); });
+    const mine: { c: Conn; fast?: RTCDataChannel } = { c };
+    this.conns.set(c.peer, mine);
+    const put = (d: unknown) => { if (this.box.length < 600) this.box.push([c.peer, d]); };
+    c.on('data', put);
+    // The usual channel sends lost packets again, which clogs a weak line with old news.
+    // This one does not. Both sides open it under the same number, so it needs no talks.
+    try {
+      const f = c.peerConnection.createDataChannel('fast', { negotiated: true, id: 77, ordered: false, maxRetransmits: 0 });
+      f.binaryType = 'arraybuffer'; f.onmessage = (e) => put(e.data); mine.fast = f;
+    } catch { /* then the usual one has to do */ }
     const end = () => { if (this.conns.delete(c.peer)) this.left.push(c.peer); };
     c.on('close', end); c.on('error', end); c.on('iceStateChanged', (s) => { if (s === 'failed' || s === 'closed') end(); });
   }
-  private send(d: unknown) { for (const c of this.conns.values()) if (c.open && (typeof d === 'string' || (c.dataChannel?.bufferedAmount ?? 0) < 20000)) void c.send(d); }
-  news(text: string) { this.last = text; this.again = 0; this.send(text); }
-  tick(b: Uint8Array) { this.send(b); if (this.last && ++this.again % 30 === 0) this.send(this.last); }
+  news(text: string) { this.last = text; for (const { c } of this.conns.values()) if (c.open) void c.send(text); }
+  tick(b: Uint8Array) {
+    for (const { c, fast } of this.conns.values()) {
+      // Something still waits to be sent: the line is full, so skip this one. A newer state follows soon.
+      if (fast?.readyState === 'open') { if (fast.bufferedAmount < 1200) try { fast.send(b as Uint8Array<ArrayBuffer>); } catch { /* closing */ } }
+      else if (c.open && (c.dataChannel?.bufferedAmount ?? 0) < 1200) void c.send(b);
+    }
+  }
   poll() {
     const box = this.box; this.box = [];
     for (const [from, d] of box) {
@@ -141,7 +154,7 @@ async function openPeer(code: string, hosting: boolean): Promise<Link | undefine
     }), 15000, 'Veza kasni. Probaj ponovo.');
     if (taken) { peer.destroy(); return undefined; }
     if (hosting) return new PeerLink(peer, true);
-    const c = peer.connect(name, { reliable: false, serialization: 'raw' });
+    const c = peer.connect(name, { reliable: true, serialization: 'raw' });
     await within(new Promise<void>((ok, no) => { c.on('open', () => ok()); c.on('error', () => no(new LinkError(NO_MATCH))); peer.on('error', (e) => no(new LinkError(e.type === 'peer-unavailable' ? NO_MATCH : 'Veza nije uspela. Probaj ponovo.'))); }),
       15000, 'Domaćin postoji, ali veza između vas ne prolazi. Probajte sa druge mreže.');
     return new PeerLink(peer, false, c);

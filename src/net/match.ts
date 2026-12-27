@@ -8,18 +8,20 @@ import { type Told, isTold, openInput, openKeys, openSim, packInput, packKeys, p
 
 export type Phase = 'lobby' | 'play' | 'end';
 interface News { v: number; phase: Phase; match: number; names: string[]; seats: Record<string, number>; tune: Tune }
-export const VERSION = 1;
-const KEEP = 40; //   told events that stay in every packet, so that lost packets do not matter
+export const VERSION = 2;
+const EVERY = 3; //   steps between two packets: 20 a second
+const OLD = 240; //   steps until an event is given up, even if somebody has not heard of it
 const SILENT = 9; //  seconds without a word until somebody counts as gone
 
 /** A name from another computer: short, plain, never empty. */
 export const cleanName = (s: unknown) => (typeof s === 'string' ? s.normalize('NFC').replace(/[^\p{L}\p{N} _.-]/gu, '').trim().toUpperCase().slice(0, 8) : '') || 'GOST';
 
-interface Guest { seat: number; queue: Map<number, number>; done: number; newest: number; heard: number; dry: boolean }
+/** need: how many steps of keys wait before they are used. Grows on an uneven line. */
+interface Guest { seat: number; queue: Map<number, number>; done: number; newest: number; heard: number; dry: boolean; need: number; calm: number; told: number }
 
 export class Host {
   phase: Phase = 'lobby';
-  private match = 0; private n = 0; private guests = new Map<string, Guest>(); private told: Told[] = []; private first = 0;
+  private match = 0; private n = 0; private guests = new Map<string, Guest>(); private told: { at: number; e: Told }[] = []; private first = 0; private sent = 0;
   /** Who joined or left: the list changed. */
   onChange: () => void = () => {};
   constructor(readonly link: Link, private sim: Sim, private botNames: string[]) {
@@ -42,7 +44,7 @@ export class Host {
     if (!g) {
       const p = this.sim.planes.find((q) => q.bot);
       if (!p || this.guests.size > 6) return;
-      this.guests.set(from, (g = { seat: p.id, queue: new Map(), done: 0, newest: 0, heard: 0, dry: true }));
+      this.guests.set(from, (g = { seat: p.id, queue: new Map(), done: 0, newest: 0, heard: 0, dry: true, need: 3, calm: 0, told: this.first + this.told.length - 1 }));
       // A person takes over a bot's plane and starts fresh.
       Object.assign(p, { bot: false, far: true, score: 0, kills: 0, deaths: 0, dealt: 0, streak: 0, run: 0, input: idle() });
       this.sim.spawn(p);
@@ -61,7 +63,7 @@ export class Host {
   private keys(from: string, b: Uint8Array) {
     const g = this.guests.get(from); if (!g) return;
     let k; try { k = openKeys(b); } catch { return; }
-    g.heard = 0;
+    g.heard = 0; g.told = Math.max(g.told, Math.min(k.told, this.first + this.told.length - 1));
     if (g.done === 0 || k.last > g.newest + 600) { g.queue.clear(); g.done = Math.max(0, k.last - 2); }
     k.keys.forEach((key, i) => { const at = k.last - k.keys.length + 1 + i; if (at > g.done && at <= k.last) g.queue.set(at, key); });
     g.newest = Math.max(g.newest, k.last);
@@ -71,27 +73,35 @@ export class Host {
     for (const [id, g] of [...this.guests]) {
       if ((g.heard += dt) > SILENT) { this.leave(id); continue; }
       const input = this.sim.planes[g.seat].input;
-      // Ran dry: wait until two are here again, so that small delays do not show.
-      if (!g.queue.size) { g.dry = true; continue; }
-      if (g.dry && g.queue.size < 2) continue;
+      // Ran dry: wait until some are here again. If that keeps happening the line is
+      // uneven, so wait for more; on a calm line wait for less, which means less delay.
+      if (!g.queue.size) { if (!g.dry) { g.need = Math.min(12, g.need + 2); g.calm = 0; } g.dry = true; continue; }
+      if (g.dry && g.queue.size < g.need) continue;
+      if ((g.calm += dt) > 6) { g.calm = 0; g.need = Math.max(2, g.need - 1); }
       g.dry = false;
       let press = 0;
       do {
         const at = Math.min(...g.queue.keys()), key = g.queue.get(at)!; g.queue.delete(at); g.done = at;
         openInput(key, input); press |= key & 160; // a short tap on boost or roll must not get lost
-      } while (g.queue.size > 7);
+      } while (g.queue.size > g.need + 4);
       if (press & 32) input.boost = true;
       if (press & 128) input.roll = true;
     }
   }
-  /** After every step: tells everybody what is new. */
+  /** After every step: collects what the guests must hear about. */
   after() {
     this.n++;
-    for (const e of this.sim.events) if (isTold(e)) this.told.push(e);
-    while (this.told.length > KEEP) { this.told.shift(); this.first++; }
-    if (this.n % 2 || !this.guests.size) return;
+    for (const e of this.sim.events) if (isTold(e)) this.told.push({ at: this.n, e });
+    // Everybody has heard of it, or it is too old to matter.
+    const heard = Math.min(...[...this.guests.values()].map((g) => g.told));
+    while (this.told.length && (this.first <= heard || this.n - this.told[0].at > OLD)) { this.told.shift(); this.first++; }
+  }
+  /** Once per picture: sends the newest state, but not more often than needed. */
+  send() {
+    if (!this.guests.size || this.n - this.sent < EVERY) return;
     const acks: number[] = []; for (const g of this.guests.values()) acks[g.seat] = g.done;
-    this.link.tick(packSim(this.sim, this.n, acks, this.first, this.told));
+    this.link.tick(packSim(this.sim, this.n, acks, this.first, this.told.map((t) => t.e), Math.floor(this.n / 15) !== Math.floor(this.sent / 15)));
+    this.sent = this.n;
   }
   poll() { this.link.poll(); }
   close() { for (const id of [...this.guests.keys()]) this.leave(id); this.link.close(); }
@@ -102,7 +112,7 @@ export class Client {
   seat = -1;
   match = 0;
   private n = 0; private keys: number[] = []; private tick = -1; private told = -1; private heard = 0;
-  private off: { x: number; y: number; h: number }[]; private fresh: Told[] = []; private own = { ...tune }; private quiet = 0;
+  private off: { x: number; y: number; h: number }[]; private fresh: Told[] = []; private own = { ...tune }; private quiet = 0; private sent = 0;
   onChange: () => void = () => {};
   onStart: () => void = () => {};
   onEnd: () => void = () => {};
@@ -145,7 +155,12 @@ export class Client {
     const jump = this.tick < 0; this.tick = r.tick; this.heard = 0;
     // Fly again what the host has not seen yet.
     const me = s.planes[this.seat], ack = r.acks[this.seat], todo = this.keys.slice(Math.max(0, this.keys.length - Math.max(0, this.n - ack)));
-    for (const k of todo) { openInput(k, me.input); s.replay(); }
+    todo.forEach((k, i) => {
+      openInput(k, me.input);
+      // Nobody knows what the others do next: the longer the guess, the straighter they fly.
+      if (i > 9) for (const p of s.planes) if (p !== me) p.input.turn *= 0.9;
+      s.replay();
+    });
     s.planes.forEach((p, i) => {
       const o = this.off[i], w = was[i];
       Object.assign(o, { x: w.x - p.x, y: w.y - p.y, h: wrap(w.h - p.h) });
@@ -165,7 +180,12 @@ export class Client {
     const local = s.events.splice(from).filter((e: GameEvent) => !isTold(e) && e.type !== 'spawn' && e.type !== 'end');
     for (const e of this.fresh) if (e.type === 'zepShot') s.zepBullet(e.x, e.y, e.h);
     s.events.push(...local, ...this.fresh); this.fresh = [];
-    if (this.n % 2 === 0) this.link.tick(packKeys(this.n, this.keys.slice(-24)));
+  }
+  /** Once per picture: the newest keys go to the host. */
+  send() {
+    if (this.seat < 0 || this.n - this.sent < EVERY) return;
+    this.sent = this.n;
+    this.link.tick(packKeys(this.n, this.keys.slice(-36), this.told));
   }
   poll(dt: number) {
     this.link.poll();

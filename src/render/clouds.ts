@@ -61,7 +61,7 @@ function cloudMap(land: (x: number, y: number) => number, keep: { x: number; y: 
       for (const c of lone) {
         const dx = x - c.x, dz = z - c.z; if (Math.abs(dx) > 200 || Math.abs(dz) > 200) continue;
         const u = (dx * Math.cos(c.turn) + dz * Math.sin(c.turn)) * 0.7, v = dz * Math.cos(c.turn) - dx * Math.sin(c.turn), q = fit - Math.hypot(u, v) / c.r - (rough(x / 44, z / 44) - 0.5) * 0.55, up = (q > 0 ? Math.sqrt(q) * 0.85 : q * 0.8) * c.r;
-        if (up > best) { best = up; top = c.y + up; base = c.y - up * 0.45; }
+        if (up > best) { best = up; top = c.y + up - (1 - fit) * 220; base = c.y - up * 0.45; } // sinks out of sight before it meets the cloud sea
       }
       if (best < -1e8) { top = -120; base = 100; }
     }
@@ -125,7 +125,7 @@ const MARCH = /* glsl */ `${GLSL}
       if(s<=0.){ t+=max(least,-s*.8); continue; }
       // Follow the light towards the sun, coarsely.
       float od=0.; vec3 a=p+uSun*13.,b=p+uSun*40.,c=p+uSun*105.;
-      od+=clamp(deepness(a,look(a.xz),1.)/20.,0.,1.)*22.; od+=clamp(deepness(b,look(b.xz),0.)/20.,0.,1.)*42.; od+=clamp(deepness(c,look(c.xz),0.)/20.,0.,1.)*85.;
+      if(uEasy<.5) od+=clamp(deepness(a,look(a.xz),1.)/20.,0.,1.)*22.; else od+=clamp(s/20.,0.,1.)*22.; od+=clamp(deepness(b,look(b.xz),0.)/20.,0.,1.)*42.; od+=clamp(deepness(c,look(c.xz),0.)/20.,0.,1.)*85.;
       float dense=smoothstep(0.,26.,s)*.062, sun=exp(-od*.04)*.7+exp(-od*.0095)*.3, open=exp(-max(m.r-p.y,0.)*.013), crisp=1.-.45*exp(-s*.16);
       // Creases between the billows get less of the sky.
       float crease=smoothstep(.42,.86,texture(billow,(p+uTime*vec3(2.6,.5,1.7))/118.).g*.5+texture(billow,(p+uTime*vec3(2.6,.5,1.7))/470.).r*.5);
@@ -166,7 +166,7 @@ export class Clouds {
       fragmentShader: `${GLSL} varying vec3 wp; void main(){ vec3 wv=wp-cameraPosition; float len=length(wv);
         vec3 c=mix(${L('#5592d6')},${L('#cfe2f6')},smoothstep(.42,.85,fbm(wp.xz/260.+uTime*.006))*.75); float fd=len*uHaze; gl_FragColor=vec4(mix(c,sky(wv/len),(1.-exp(-fd*fd*fd*1.6))*.9),1.); }`,
     }));
-    this.floor.position.set(WORLD / 2, FLOOR, WORLD / 2); this.floor.renderOrder = -6;
+    this.floor.position.set(WORLD / 2, FLOOR, WORLD / 2); this.floor.renderOrder = -4.8;
   }
   /** Size of the picture and how many pixels the clouds may use. */
   resize(w: number, h: number, budget: number) {

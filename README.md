@@ -45,12 +45,13 @@ Partija traje 3 minuta, a pobeđuje ko ima najviše poena.
 Jedan klikne **Napravi partiju** i pošalje kod od 4 znaka, ostali ga upišu i kliknu **Uđi**. Može i dok partija traje: igrač preuzima avion nekog bota. Ima mesta za 8.
 
 - Domaćin vodi partiju na svom računaru (`src/net/match.ts`), a gostu njegov računar predviđa let, pa avion sluša odmah. Ko je pogođen odlučuje samo domaćin.
+- Domaćin šalje oko 5 KB u sekundi svakom gostu, 20 puta u sekundi, a gost manje od 1 KB. Izgubljeni paketi se ne šalju ponovo, jer novi već stiže.
 - Na sajtu se pregledači povezuju direktno (WebRTC). Da se pronađu, koristi se besplatni javni PeerJS server. Za svoj server: `VITE_MEETING_POINT=https://adresa/` pri pravljenju.
 - Unutar claude.ai igra koristi kanal stranice (`room`), pa svi moraju da budu prijavljeni i da imaju pristup artefaktu.
 
 ## Kvalitet slike
 
-U Podešavanjima je Grafika: **Auto** meri računar i sam bira, **Oštro** uvek crta svaki piksel, **Brzo** štedi sve što može. Nivoi su u `src/render/pace.ts`.
+U Podešavanjima je Grafika: **Auto** meri računar i sam bira, **Oštro** uvek crta svaki piksel, **Brzo** štedi sve što može. Nivoi su u `src/render/pace.ts`. Prvi nivo se pogađa po imenu grafičke kartice, a posle se meri prava brzina.
 
 ## Gde je šta
 

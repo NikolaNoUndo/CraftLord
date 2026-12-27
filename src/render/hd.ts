@@ -17,7 +17,7 @@ import { GLSL, L, SUN, dress, lin, model, part, uniforms } from './kit';
 import { type Land, makeLand } from './land';
 import { COATS, type Craft, airship, balloon, buildings, craft, crateBox, crateMaterial, sails, wave } from './models';
 import { wallMaterial } from './village';
-import { LEVELS, Pace } from './pace';
+import { LEVELS, Pace, guess } from './pace';
 
 const CHUNK = 320; // props are grouped, so what is off screen costs nothing
 const SHADOW = 1180; // width of the area with sun shadows
@@ -50,16 +50,19 @@ export class HdView extends View {
   private cloth = dress(new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: 0.5, clearcoat: 0.4 }), { key: 'cloth', clouds: false });
   private zep = airship();
   private zepFlash = 0;
-  private beat = false;
+  private beat = 0;
   private land!: Land;
   // Quality adapts to the computer, see pace.ts.
-  private pace = new Pace();
+  private pace: Pace;
   private clock = 0;
   private full?: { samples: number; shadow: number }; // what the constructor asked for
+  private mine = 0; // which plane is yours
   private css = { w: 1, h: 1, dpr: 1 };
 
   constructor(gl: THREE.WebGLRenderer, map: GameMap) {
     super(gl);
+    const c = gl.getContext(), info = c.getExtension('WEBGL_debug_renderer_info');
+    this.pace = new Pace(undefined, guess(String(c.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : c.RENDERER)), navigator.hardwareConcurrency));
     this.addSky();
     this.sun.castShadow = true;
     this.sun.shadow.mapSize.set(2048, 2048);
@@ -69,12 +72,13 @@ export class HdView extends View {
 
     this.addLand(map);
     this.addProps(map);
-    // Land first, then the clouds over it, then everything that flies.
-    this.scene.traverse((o) => { if ((o as THREE.Mesh).isMesh && o.renderOrder > -10) o.renderOrder = o.renderOrder < 0 ? o.renderOrder : -5; });
+    // Front to back, so that hidden things cost nothing: what stands on the land, the land,
+    // the far haze, the sky. Then the clouds over it, then everything that flies.
+    this.scene.traverse((o) => { if ((o as THREE.Mesh).isMesh && !o.renderOrder) o.renderOrder = -7; });
     this.addClouds(map);
     this.blades = new THREE.Mesh(sails(), dress(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8 }), { key: 'house' }));
     this.blades.position.set(map.mill.x, map.height(map.mill.x, map.mill.y) + 29, map.mill.y + 9.5);
-    this.blades.castShadow = true; this.blades.renderOrder = -5;
+    this.blades.castShadow = true; this.blades.renderOrder = -7;
     this.scene.add(this.blades, this.zep.root);
     for (const k of PICKUPS) this.crateMats[k] = crateMaterial(k);
 
@@ -124,8 +128,9 @@ export class HdView extends View {
     const q = LEVELS[this.pace.level], c = this.composer, sh = this.sun.shadow, el = this.gl.domElement;
     // The canvas always has the full size of the screen (but never more pixels than a
     // 2560x1440 one). Slow computers draw the world smaller and the last pass sharpens it.
-    const k = dpr * Math.min(1, Math.sqrt(3.7e6 / Math.max(1, w * h * dpr * dpr))), W = Math.max(64, Math.round(w * k)), H = Math.max(64, Math.round(h * k));
-    this.width = Math.max(64, Math.round(W * q.scale)); this.height = Math.max(64, Math.round(H * q.scale));
+    const k = dpr * Math.min(1, Math.sqrt(3.7e6 / Math.max(1, w * h * dpr * dpr))), screen = w * h * k * k;
+    const small = Math.min(q.scale, Math.sqrt(q.most / screen)), out = Math.max(small, q.out), W = Math.max(64, Math.round(w * k * out)), H = Math.max(64, Math.round(h * k * out));
+    this.width = Math.max(64, Math.round(w * k * small)); this.height = Math.max(64, Math.round(h * k * small));
     this.full ??= { samples: c.readBuffer.samples, shadow: sh.mapSize.x };
     const samples = Math.round(this.full.samples * q.msaa), size = this.full.shadow * q.shadow;
     for (const t of [c.renderTarget1, c.renderTarget2]) if (t.samples !== samples) { t.samples = samples; t.dispose(); }
@@ -138,15 +143,20 @@ export class HdView extends View {
     if (q.bloom > 0 && q.bloom < 1) this.bloom.setSize(this.width * q.bloom, this.height * q.bloom);
     this.clouds.resize(this.width, this.height, q.clouds);
     this.grade.uniforms.aspect.value = this.width / this.height;
-    this.grade.uniforms.px.value.set(1 / this.width, 1 / this.height, samples ? 0 : 1, q.scale < 1 ? 0.24 : samples > 2 ? 0.05 : 0.13);
+    this.grade.uniforms.px.value.set(1 / this.width, 1 / this.height, samples ? 0 : 1, small < 1 ? 0.24 : samples > 2 ? 0.05 : 0.13);
     this.land.simple(this.gl, q.plain > 0);
-    this.scene.traverse((o) => { const l = (o as THREE.LOD).isLOD ? (o as THREE.LOD).levels[1] : undefined; if (l) l.distance = (l.object as THREE.Mesh).isMesh ? q.plants : q.plants * 1.7; });
+    uniforms.uEasy.value = q.easy;
+    this.crafts.forEach((c, i) => c.light(q.light > (i === this.mine ? 1 : 0))); this.zep.light(q.light > 0);
+this.scene.traverse((o) => {
+      const l = (o as THREE.LOD).isLOD ? (o as THREE.LOD).levels : undefined;
+      if (l?.[2]) { l[1].distance = q.plants; l[2].distance = q.plants + q.sparse; } else if (l?.[1]) l[1].distance = 300 + q.plants * 1.3;
+    });
     this.camera.aspect = this.width / this.height;
     this.camera.updateProjectionMatrix();
   }
   /** 'auto' measures the computer, 'sharp' always keeps every pixel of the screen, 'fast' saves all it can. */
   quality(want: 'auto' | 'sharp' | 'fast') {
-    this.pace.fixed = want === 'sharp' ? 2 : want === 'fast' ? LEVELS.length - 1 : undefined;
+    this.pace.fixed = want === 'sharp' ? 2 : want === 'fast' ? LEVELS.length - 2 : undefined;
     this.pace.rest(1);
     if (this.pace.fixed !== undefined) { this.pace.level = this.pace.fixed; if (this.css.w > 1) this.resize(this.css.w, this.css.h, this.css.dpr); }
   }
@@ -227,7 +237,7 @@ export class HdView extends View {
     const p = new THREE.PMREMGenerator(this.gl);
     this.scene.environment = p.fromScene(env, 0, 1, 200).texture;
     p.dispose();
-    const far = dome.clone(); far.scale.setScalar(50); far.renderOrder = -10;
+    const far = dome.clone(); far.scale.setScalar(50); far.renderOrder = -4.7;
     far.onBeforeRender = (_r, _s, cam) => { far.position.setFromMatrixPosition(cam.matrixWorld); far.updateMatrixWorld(); far.modelViewMatrix.multiplyMatrices(cam.matrixWorldInverse, far.matrixWorld); };
     far.frustumCulled = false;
     this.scene.add(far);
@@ -236,6 +246,7 @@ export class HdView extends View {
   // ---- land -----------------------------------------------------------------
   private addLand(map: GameMap) {
     this.land = makeLand(map);
+    for (const m of this.land.meshes) m.renderOrder ||= -5.5;
     this.scene.add(...this.land.meshes);
 
     const rb = (w: number, h: number, d: number) => new RoundedBoxGeometry(w, h, d, 2, 0.35), parts: THREE.BufferGeometry[] = [];
@@ -355,7 +366,8 @@ export class HdView extends View {
     this.adapt(dt);
     uniforms.uTime.value = time;
     const ease = (r: number) => 1 - Math.exp(-r * dt);
-    while (this.crafts.length < sim.planes.length) { const c = craft(this.crafts.length); this.scene.add(c.root); this.crafts.push({ ...c, trail: this.ribbon() }); }
+    while (this.crafts.length < sim.planes.length) { const c = craft(this.crafts.length); c.light(LEVELS[this.pace.level].light > (this.crafts.length === me.id ? 1 : 0)); this.scene.add(c.root); this.crafts.push({ ...c, trail: this.ribbon() }); }
+    if (this.mine !== me.id) { this.mine = me.id; const l = LEVELS[this.pace.level].light; this.crafts.forEach((c, i) => c.light(l > (i === me.id ? 1 : 0))); }
     this.follow(me, sim.planes[me.lock], alpha, ease, 62, this.chase);
     this.aim(me, dt);
     const f = this.focus;
@@ -407,10 +419,10 @@ export class HdView extends View {
     const sm = this.gl.shadowMap;
     sm.enabled = true;
     sm.type = THREE.PCFShadowMap;
-    // Shadows are redrawn every second frame: half the work, and nobody can tell.
-    this.beat = !this.beat;
+    // Shadows are not redrawn every frame: half the work or less, and nobody can tell.
+    this.beat = (this.beat + 1) % LEVELS[this.pace.level].beat;
     sm.autoUpdate = false;
-    sm.needsUpdate = this.beat || !this.sun.shadow.map;
+    sm.needsUpdate = this.beat === 0 || !this.sun.shadow.map;
     this.clouds.draw(this.gl, this.camera);
     this.composer.render(dt);
   }

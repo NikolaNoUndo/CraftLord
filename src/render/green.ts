@@ -17,11 +17,13 @@ function leaf(grain: THREE.IUniform) {
     key: 'leaf', uniforms: { grain }, head: 'uniform sampler2D grain; varying vec3 vPuff;',
     vertex: `vPuff=mat3(instanceMatrix)*puff.xyz; vec3 ip=vec3(instanceMatrix[3]); float sway=smoothstep(1.,22.,position.y)*puff.w;
       transformed.xz+=sway*vec2(sin(uTime*1.3+ip.x*.031+ip.z*.02),cos(uTime*1.1+ip.z*.037))*.8+sway*sin(uTime*3.6+position.y*.8+position.x*.5+ip.x)*.13;`,
-    color: `vec2 lu=wp.xz+wp.y*vec2(.62,-.71); vec4 l1=texture2D(grain,lu/58.), l2=texture2D(grain,lu.yx/21.+.4); vec3 vd=normalize(wv);
-      float soft=step(.01,dot(vPuff,vPuff)), leafy=l1.b*.5+l2.b*.5, face=soft>.5?dot(normalize(vPuff),-vd):1.;
+    color: `float soft=step(.01,dot(vPuff,vPuff));
+      if(uEasy>.5){ float l=texture2D(grain,(wp.xz+wp.y*vec2(.62,-.71))/34.).b; diffuseColor.rgb*=mix(1.,.62+l*.86,mix(.4,1.,soft)); } else {
+      vec2 lu=wp.xz+wp.y*vec2(.62,-.71); vec4 l1=texture2D(grain,lu/58.), l2=texture2D(grain,lu.yx/21.+.4); vec3 vd=normalize(wv);
+      float leafy=l1.b*.5+l2.b*.5, face=soft>.5?dot(normalize(vPuff),-vd):1.;
       diffuseColor.rgb*=mix(1.,.5+leafy*.72+l1.g*.28,mix(.4,1.,soft));
       diffuseColor.rgb+=diffuseColor.rgb*${L('#ffe9a8')}*(pow(max(dot(vd,uSun),0.),3.)*.8+.35*smoothstep(.45,.0,face))*soft;
-      diffuseColor.a=soft>.5?smoothstep(.06,.3,face+(leafy-.5)*1.25):1.;`,
+      diffuseColor.a=soft>.5?smoothstep(.06,.3,face+(leafy-.5)*1.25):1.; }`,
   });
   const base = mat.onBeforeCompile;
   mat.onBeforeCompile = (s, r) => { base.call(mat, s, r); s.vertexShader = 'attribute vec4 puff; varying vec3 vPuff;\n' + s.vertexShader; };
@@ -76,21 +78,31 @@ export function grow(map: GameMap, land: Land): THREE.Object3D[] {
     }
   });
 
-  // A chunk far from the camera is drawn with lighter plants, or without small
-  // ones. Shadows always come from the light version.
+  // A chunk far from the camera is drawn with lighter plants, the farthest with fewer
+  // of them, or without small ones. Shadows always come from the light version.
   return [...lists.values()].map((l) => {
     const lod = new THREE.LOD(), n = l.at.length, [near, away] = kinds[l.kind];
-    const build = (geo: THREE.BufferGeometry) => { const m = new THREE.InstancedMesh(geo, mat, n); l.at.forEach((x, i) => { m.setMatrixAt(i, x); m.setColorAt(i, l.tone[i]); }); m.castShadow = m.receiveShadow = true; return m; };
-    const full = build(near), first = new THREE.Group().add(full);
+    // In mixed order, so that leaving out the last ones thins the wood evenly.
+    for (let i = n - 1; i > 0; i--) { const k = (i * 7919 + 13) % (i + 1); [l.at[i], l.at[k]] = [l.at[k], l.at[i]]; [l.tone[i], l.tone[k]] = [l.tone[k], l.tone[i]]; }
+    let first: THREE.InstancedMesh | undefined;
+    const build = (geo: THREE.BufferGeometry) => {
+      const m = new THREE.InstancedMesh(geo, mat, first ? 1 : n);
+      if (first) { m.instanceMatrix = first.instanceMatrix; m.instanceColor = first.instanceColor; m.count = n; } // the same places, stored once
+      else { l.at.forEach((x, i) => { m.setMatrixAt(i, x); m.setColorAt(i, l.tone[i]); }); first = m; }
+      m.castShadow = m.receiveShadow = true; return m;
+    };
+    const full = build(near), group = new THREE.Group().add(full);
     lod.position.set(l.cx, 0, l.cy);
-    lod.addLevel(first, 0);
+    lod.addLevel(group, 0);
     if (away) {
       const light = build(away), caster = build(away);
       full.castShadow = false;
       caster.onBeforeRender = () => { caster.count = 0; };
       caster.onAfterRender = () => { caster.count = n; };
-      first.add(caster);
-      lod.addLevel(light, 720, 0.04);
+      group.add(caster);
+      const few = build(away);
+      few.count = Math.ceil(n * 0.6);
+      lod.addLevel(light, 720, 0.04); lod.addLevel(few, 1400, 0.04);
     } else if (/reed|stone/.test(l.kind)) lod.addLevel(new THREE.Object3D(), 1250, 0.04);
     return lod;
   });

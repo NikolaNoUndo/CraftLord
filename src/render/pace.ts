@@ -2,18 +2,32 @@
 // Pure logic with no graphics, so it can be tested on its own.
 
 /** Best first. The picture stays sharp as long as possible: extras go first, pixels last.
- *  scale = share of the screen's pixels (per side); msaa, shadow and bloom are shares of
- *  what the view starts with (0 = off); clouds = pixels for clouds; plants = distance at
- *  which plants get simpler; plain = land shown as a painted picture. */
+ *  scale = share of the screen's pixels (per side), most = never more pixels than this;
+ *  msaa, shadow and bloom are shares of what the view starts with (0 = off); beat = shadows
+ *  are redrawn every so many frames; clouds = pixels for clouds; plants = distance at which
+ *  plants get simpler, sparse = how much farther until there are fewer of them; plain = land shown as a painted picture; easy = simpler leaves, light
+ *  in clouds and land; light = simpler planes (1 = the others, 2 = yours too); out = share
+ *  of the screen's pixels that the last pass fills. */
 export const LEVELS = [
-  { scale: 1, msaa: 1, shadow: 1, bloom: 1, clouds: 420e3, plants: 720, plain: 0 },
-  { scale: 1, msaa: 0.5, shadow: 0.5, bloom: 0.5, clouds: 280e3, plants: 560, plain: 1 },
-  { scale: 1, msaa: 0, shadow: 0.5, bloom: 0.5, clouds: 200e3, plants: 440, plain: 1 },
-  { scale: 0.88, msaa: 0, shadow: 0.5, bloom: 0.5, clouds: 150e3, plants: 360, plain: 1 },
-  { scale: 0.76, msaa: 0, shadow: 0.5, bloom: 0, clouds: 110e3, plants: 300, plain: 1 },
-  { scale: 0.64, msaa: 0, shadow: 0.5, bloom: 0, clouds: 80e3, plants: 240, plain: 1 },
+  { scale: 1, most: 9e9, msaa: 1, shadow: 1, beat: 2, bloom: 1, clouds: 420e3, plants: 720, sparse: 1400, plain: 0, easy: 0, light: 0, out: 1 },
+  { scale: 1, most: 9e9, msaa: 0.5, shadow: 0.5, beat: 2, bloom: 0.5, clouds: 280e3, plants: 560, sparse: 1200, plain: 1, easy: 0, light: 0, out: 1 },
+  { scale: 1, most: 9e9, msaa: 0, shadow: 0.5, beat: 2, bloom: 0.5, clouds: 200e3, plants: 440, sparse: 1000, plain: 1, easy: 0, light: 0, out: 1 },
+  { scale: 0.88, most: 1.8e6, msaa: 0, shadow: 0.5, beat: 2, bloom: 0.5, clouds: 140e3, plants: 360, sparse: 800, plain: 1, easy: 0, light: 1, out: 1 },
+  { scale: 0.76, most: 1.2e6, msaa: 0, shadow: 0.5, beat: 3, bloom: 0, clouds: 90e3, plants: 280, sparse: 650, plain: 1, easy: 0, light: 1, out: 1 },
+  { scale: 0.66, most: 850e3, msaa: 0, shadow: 0.5, beat: 3, bloom: 0, clouds: 60e3, plants: 160, sparse: 600, plain: 1, easy: 1, light: 1, out: 1 },
+  { scale: 0.58, most: 600e3, msaa: 0, shadow: 0.25, beat: 4, bloom: 0, clouds: 42e3, plants: 0, sparse: 600, plain: 1, easy: 1, light: 1, out: 0.85 },
+  { scale: 0.5, most: 400e3, msaa: 0, shadow: 0.25, beat: 6, bloom: 0, clouds: 28e3, plants: 0, sparse: 450, plain: 1, easy: 1, light: 2, out: 0.75 },
 ];
-const LAST = LEVELS.length - 1, KEY = 'craftlord-quality-2', WEEK = 7 * 864e5;
+const LAST = LEVELS.length - 1, KEY = 'craftlord-quality-3', WEEK = 7 * 864e5;
+
+/** A first guess from the name of the graphics card, so that weak computers do not
+ *  have to suffer through the best picture first. Measuring corrects it later. */
+export function guess(card: string, cores: number): number {
+  if (/swiftshader|llvmpipe|basic render|software/i.test(card)) return LAST;
+  const level = /nvidia|geforce|rtx|radeon (rx|pro)|arc\W*a\d|apple m/i.test(card) ? 0 : /intel|mali|adreno|powervr|radeon|vega/i.test(card) ? 4 : 2;
+  return Math.min(LAST, level + (cores > 0 && cores <= 2 ? 1 : 0));
+}
+
 const SLOW = 1 / 48, SMOOTH = 1 / 55, FRAMES = 48;
 
 export interface Store { getItem(k: string): string | null; setItem(k: string, v: string): void }
@@ -37,7 +51,8 @@ export class Pace {
   private start?: { level: number; time: number }; // where the way down began
   private area = 0;
 
-  constructor(private store: Store = browser) {
+  constructor(private store: Store = browser, first = 0) {
+    this.level = first;
     try {
       const s = JSON.parse(store.getItem(KEY) ?? '{}');
       if (!(Date.now() - s.at < WEEK)) return; // computers change: look again now and then
@@ -80,7 +95,7 @@ export class Pace {
       if (this.proving) this.roof = Math.min(LAST, this.level + 1);
       this.good = 0; this.proving = false;
       this.start ??= { level: this.level, time };
-      if (this.level < LAST) return this.move(Math.min(LAST, this.level + (time > 1 / 26 ? 2 : 1)), true);
+      if (this.level < LAST) return this.move(Math.min(LAST, this.level + (time > 1 / 14 ? 3 : time > 1 / 26 ? 2 : 1)), true);
       if (this.start.level === LAST || time > 0.15 || time < this.start.time * 0.88) return false;
       // Fewer pixels did not help, so the picture is not what holds it back (a
       // 30 Hz screen, power saving, a slow processor). Give the good one back.
