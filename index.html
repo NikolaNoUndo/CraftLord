@@ -3,35 +3,72 @@
 <head>
 <meta charset="utf-8">
 <title>CraftLord</title>
-<meta name="claude:search" content="Playable prototype of CraftLord, an airplane dogfight game for the keyboard. Fly a biplane against seven bots: drift, boost, grab weapon crates, shoot down an airship, highest score after 3 minutes wins, with a leaderboard. Full 3D with volumetric clouds. A side panel changes the flight physics live. In Serbian.">
+<meta name="claude:search" content="Playable prototype of CraftLord, an airplane dogfight game for the keyboard. Fly a biplane against seven bots: drift, boost, grab weapon crates, shoot down an airship, highest score after 3 minutes wins, with a leaderboard. Full 3D with volumetric clouds. A side panel changes the flight physics live. Friends can join a match with a four-character code. In Serbian.">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 </head>
 <body class="loading">
 <div id="stage"><canvas id="world"></canvas><canvas id="hud"></canvas></div>
 <div id="title">
   <h1>CraftLord</h1>
-  <div id="board">
-    <p id="result" role="status"></p>
-    <table id="match">
-      <thead><tr><th>#</th><th>Pilot</th><th>Poeni</th><th>Obaranja</th><th>Padovi</th><th>Šteta</th></tr></thead>
-      <tbody id="match-rows"></tbody>
-    </table>
-    <table id="best" hidden>
-      <caption>Tvoji najbolji rezultati</caption>
-      <thead><tr><th>#</th><th>Pilot</th><th>Poeni</th><th>Obaranja</th><th>Datum</th></tr></thead>
-      <tbody id="best-rows"></tbody>
-    </table>
-  </div>
-  <div class="dock">
-    <div id="quality" role="group" aria-label="Slika">
+
+  <section data-on="title">
+    <label class="field" for="name">Ime pilota
+      <input id="name" maxlength="8" autocomplete="off" spellcheck="false" placeholder="Upiši ime"></label>
+    <button id="go" class="main wait" disabled>Učitavam</button>
+    <h2>Sa drugarima</h2>
+    <div class="join">
+      <label class="field" for="code">Kod partije
+        <input id="code" maxlength="6" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="K7QF"></label>
+      <button id="join" class="wait" disabled>Uđi</button>
+    </div>
+    <button id="create" class="line wait" disabled>Napravi partiju</button>
+    <p id="status" role="status"></p>
+    <button class="plain" data-open="settings">Podešavanja</button>
+  </section>
+
+  <section data-on="lobby" hidden>
+    <p class="field">Kod partije</p>
+    <div class="join"><output id="shown"></output><button id="copy-code">Kopiraj</button></div>
+    <h2 id="count">U partiji</h2>
+    <ul id="people"></ul>
+    <p id="hint" role="status"></p>
+    <button id="launch" class="main">Poleti</button>
+    <button class="plain" data-quit>Izađi iz partije</button>
+  </section>
+
+  <section data-on="pause" hidden>
+    <button id="resume" class="main">Nastavi</button>
+    <p id="pause-note"></p>
+    <button class="line" data-open="settings">Podešavanja</button>
+    <button class="plain" data-quit>Izađi iz partije</button>
+  </section>
+
+  <section data-on="end" hidden>
+    <div id="board">
+      <p id="result" role="status"></p>
+      <table id="match">
+        <thead><tr><th>#</th><th>Pilot</th><th>Poeni</th><th>Obaranja</th><th>Padovi</th><th>Šteta</th></tr></thead>
+        <tbody id="match-rows"></tbody>
+      </table>
+      <table id="best" hidden>
+        <caption>Tvoji najbolji rezultati</caption>
+        <thead><tr><th>#</th><th>Pilot</th><th>Poeni</th><th>Obaranja</th><th>Datum</th></tr></thead>
+        <tbody id="best-rows"></tbody>
+      </table>
+    </div>
+    <p id="next" hidden>Domaćin pokreće sledeću partiju.</p>
+    <button id="again" class="main">Još jednom</button>
+    <button class="plain" data-quit>Početni ekran</button>
+  </section>
+
+  <section data-on="settings" hidden>
+    <h2>Grafika</h2>
+    <div id="quality" role="group" aria-label="Grafika">
       <button data-quality="auto" aria-pressed="true">Auto</button>
       <button data-quality="sharp" aria-pressed="false">Oštro</button>
       <button data-quality="fast" aria-pressed="false">Brzo</button>
     </div>
-    <div class="start">
-      <label for="name">Ime pilota <input id="name" maxlength="8" autocomplete="off" spellcheck="false" placeholder="TI"></label>
-      <button id="go" disabled>Učitavam</button>
-    </div>
+    <h2>Komande</h2>
     <ul class="keys">
       <li><b>A D</b>skretanje</li>
       <li><b>W S</b>gas, kočnica za oštru krivinu</li>
@@ -41,8 +78,10 @@
       <li><b>E</b>ili klik, pucaj kratko da se ne pregreje</li>
       <li><b>P</b>pauza</li>
       <li><b>M</b>zvuk</li>
+      <li><b>T</b>fizika leta</li>
     </ul>
-  </div>
+    <button id="back" class="main">Nazad</button>
+  </section>
 </div>
 <p id="toast" role="status" hidden></p>
 <button id="open">T: fizika</button>

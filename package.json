@@ -12,11 +12,13 @@
   },
   "dependencies": {
     "@fontsource/jost": "^6.0.0",
+    "peerjs": "^1.5.5",
     "three": "^0.188.0"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
     "@types/three": "^0.188.0",
+    "peer": "^1.0.2",
     "typescript": "^7.1.2",
     "vite": "^8.4.6",
     "vite-plugin-singlefile": "^2.3.4",

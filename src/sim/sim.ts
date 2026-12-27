@@ -1,7 +1,7 @@
 // The game rules. No graphics, no browser: the same file can later run on a
 // server for multiplayer. A plane only ever receives an Input, so a player at
 // the keyboard, a bot and a friend over the network are all handled the same.
-import { CHASE, COOL_TIME, HIT_RADIUS, LOW_HP, MATCH_TIME, MAX_HP, PERFECT, PICK_RADIUS, POINTS, RAM_DAMAGE, RESPAWN, ROCKET_DAMAGE, ROLL, SHIELD, STEP, WEAPON_TIME, WORLD, ZEP, tune, worth } from './config';
+import { CHASE, HIT_RADIUS, LOW_HP, MATCH_TIME, MAX_HP, NET_RADIUS, PERFECT, PICK_RADIUS, POINTS, PRIZE, RAM_DAMAGE, ROCKET_DAMAGE, ROLL, SHIELD, STEP, WEAPON_TIME, WORLD, ZEP, tune, worth } from './config';
 import { makeRng } from './rng';
 
 export interface Input {
@@ -22,6 +22,7 @@ export interface Plane {
   id: number;
   name: string;
   bot: boolean;
+  far: boolean; //           a person who plays over the network
   x: number; y: number; //   y grows towards the south
   vx: number; vy: number;
   h: number; //              heading, 0 = north, clockwise
@@ -48,6 +49,7 @@ export interface Plane {
   slip: number; //           sideways speed
   weapon: Weapon;
   weaponLeft: number;
+  power: number; //          time left of the airship's prize
   score: number;
   kills: number;
   deaths: number;
@@ -88,6 +90,7 @@ export type GameEvent =
   | { type: 'pickup'; id: number; kind: PickupKind; x: number; y: number }
   | { type: 'blast'; x: number; y: number }
   | { type: 'zepIn' }
+  | { type: 'zepShot'; x: number; y: number; h: number }
   | { type: 'zepHit'; by: number; x: number; y: number; amount: number }
   | { type: 'zepDown'; by: number; x: number; y: number }
   | { type: 'shaken'; id: number; by: number }
@@ -106,6 +109,8 @@ export class Sim {
   events: GameEvent[] = [];
   left = MATCH_TIME;
   over = false;
+  /** A guest's copy of a match: planes fly and bullets show, but only the host decides who is hit. */
+  copy = false;
   private dropWait = 1;
   private nextId = 1;
   rng: () => number;
@@ -125,11 +130,11 @@ export class Sim {
 
   add(name: string, bot: boolean): Plane {
     const p: Plane = {
-      id: this.planes.length, name, bot,
+      id: this.planes.length, name, bot, far: false,
       x: 0, y: 0, vx: 0, vy: 0, h: 0, spin: 0, px: 0, py: 0, ph: 0,
       hp: MAX_HP, alive: false, respawn: 0, shield: 0,
       boostLeft: 0, boostWait: 0, fireWait: 0, gun: 1,
-      lock: -1, hold: 0, lockWait: 0, drifting: false, driftTime: 0, stamina: 1, tired: false, heat: 0, hot: false, kick: 0, slip: 0, weapon: 'gun', weaponLeft: 0,
+      lock: -1, hold: 0, lockWait: 0, drifting: false, driftTime: 0, stamina: 1, tired: false, heat: 0, hot: false, kick: 0, slip: 0, weapon: 'gun', weaponLeft: 0, power: 0,
       score: 0, kills: 0, deaths: 0, dealt: 0, hurtBy: {}, ramWait: 0, streak: 0, run: 0, roll: 0, rollWait: 0, rollDir: 1, dodged: false, lastKill: -99, input: idle(),
     };
     this.planes.push(p);
@@ -154,7 +159,7 @@ export class Sim {
     p.vx = Math.sin(p.h) * tune.cruise;
     p.vy = -Math.cos(p.h) * tune.cruise;
     p.px = p.x; p.py = p.y; p.ph = p.h;
-    p.spin = p.slip = p.boostLeft = p.boostWait = p.fireWait = p.driftTime = p.kick = p.weaponLeft = 0;
+    p.spin = p.slip = p.boostLeft = p.boostWait = p.fireWait = p.driftTime = p.kick = p.weaponLeft = p.power = 0;
     p.lock = -1; p.hold = p.lockWait = 0;
     p.stamina = 1; p.heat = 0; p.tired = p.hot = false; p.hurtBy = {}; p.ramWait = p.run = p.roll = p.rollWait = 0;
     p.weapon = 'gun';
@@ -162,7 +167,25 @@ export class Sim {
     this.events.push({ type: 'spawn', id: p.id });
   }
 
+  /** Only the flying, with no bullets or sounds: catches up from an older state. */
+  replay() {
+    const e = this.events.length, b = this.bullets.length;
+    this.left = Math.max(0, this.left - STEP);
+    for (const p of this.planes) if (p.alive) this.fly(p); else p.respawn -= STEP;
+    this.events.length = e; this.bullets.length = b;
+  }
+
   step() {
+    if (this.copy) {
+      this.left = Math.max(0, this.left - STEP);
+      for (const p of this.planes) if (p.alive) this.fly(p); else p.respawn = Math.max(0, p.respawn - STEP);
+      const z = this.zep;
+      z.px = z.x; z.py = z.y;
+      if (z.alive) { z.x += Math.sin(z.h) * ZEP.speed * STEP; z.y -= Math.cos(z.h) * ZEP.speed * STEP; }
+      this.moveBullets();
+      for (const c of this.pickups) c.life -= STEP;
+      return;
+    }
     if (!this.over) {
       this.left -= STEP;
       if (this.left <= 0) {
@@ -215,8 +238,9 @@ export class Sim {
     p.kick = Math.max(0, p.kick - STEP);
     p.ramWait = Math.max(0, p.ramWait - STEP);
     // Guns only cool while the trigger is released: hold it and they stay jammed.
-    if (!i.fire) p.heat = Math.max(0, p.heat - STEP / COOL_TIME);
+    if (!i.fire) p.heat = Math.max(0, p.heat - STEP / tune.coolTime);
     if (p.heat <= 0) p.hot = false;
+    if (p.power > 0) { p.power = Math.max(0, p.power - STEP); p.hp = Math.min(MAX_HP, p.hp + PRIZE.heal * STEP); }
     if (p.weapon !== 'gun' && (p.weaponLeft -= STEP) <= 0) p.weapon = 'gun';
 
     // Barrel roll: a short sidestep that bullets pass under. Timing is all.
@@ -370,19 +394,20 @@ export class Sim {
         const dx = b.x - z.x, dy = b.y - z.y;
         if (Math.abs(dx * zs + dy * zc) < ZEP.half && Math.abs(-dx * zc + dy * zs) < ZEP.side) {
           b.life = 0;
-          this.hurtAirship(b);
+          if (!this.copy) this.hurtAirship(b);
           continue;
         }
       }
       for (const p of this.planes) {
         if (!p.alive || p.id === b.owner || b.life <= 0) continue;
-        if (Math.hypot(p.x - b.x, p.y - b.y) > HIT_RADIUS) continue;
+        if (Math.hypot(p.x - b.x, p.y - b.y) > (this.planes[b.owner]?.far ? NET_RADIUS : HIT_RADIUS)) continue;
         if (p.roll > 0) {
-          if (!p.dodged) { p.dodged = true; p.rollWait *= 0.5; if (!p.hot) p.heat = Math.max(0, p.heat - 0.3); this.events.push({ type: 'dodge', id: p.id }); }
+          if (!p.dodged && !this.copy) { p.dodged = true; p.rollWait *= 0.5; if (!p.hot) p.heat = Math.max(0, p.heat - 0.3); this.events.push({ type: 'dodge', id: p.id }); }
           continue;
         }
         const near = b.life / b.full;
         b.life = 0;
+        if (this.copy) continue;
         if (b.rocket) this.events.push({ type: 'blast', x: b.x, y: b.y });
         if (p.shield > 0) continue;
         this.hurt(p, b, near);
@@ -395,8 +420,9 @@ export class Sim {
   private hurt(p: Plane, b: Bullet, near: number) {
     const tail = !b.rocket && Math.abs(wrap(Math.atan2(b.vx, -b.vy) - p.h)) < 0.6;
     const amount = b.rocket ? ROCKET_DAMAGE : tune.damage * (0.5 + 0.5 * Math.min(1, near + 0.15)) * (tail ? 1.5 : 1);
+    const k = (this.planes[b.owner]?.power ?? 0) > 0 ? PRIZE.damage : 1;
     p.vx += b.vx * 0.04; p.vy += b.vy * 0.04;
-    this.damage(p, Math.max(1, Math.round(amount)), b.owner, tail);
+    this.damage(p, Math.max(1, Math.round(amount * k)), b.owner, tail);
   }
 
   private damage(p: Plane, amount: number, by: number, tail = false) {
@@ -406,7 +432,7 @@ export class Sim {
     this.events.push({ type: 'hit', id: p.id, by, x: p.x, y: p.y, amount, tail });
     if (p.hp > 0) return;
     p.alive = false;
-    p.respawn = RESPAWN;
+    p.respawn = tune.respawn;
     p.deaths++;
     p.streak = 0;
     if (k && !this.over) {
@@ -485,7 +511,11 @@ export class Sim {
     for (const p of this.planes) { const d = Math.hypot(p.x - z.x, p.y - z.y); if (p.alive && p.shield <= 0 && d < best) { best = d; t = p; } }
     if (!t) return;
     const a = angleTo(z, t) + (this.rng() - 0.5) * 0.25;
-    this.bullets.push({ owner: -1, x: z.x, y: z.y, px: z.x, py: z.y, vx: Math.sin(a) * 260, vy: -Math.cos(a) * 260, life: 0.95, full: 0.95, sharp: false, rocket: false });
+    this.events.push({ type: 'zepShot', x: z.x, y: z.y, h: a });
+    this.zepBullet(z.x, z.y, a);
+  }
+  zepBullet(x: number, y: number, a: number) {
+    this.bullets.push({ owner: -1, x, y, px: x, py: y, vx: Math.sin(a) * 260, vy: -Math.cos(a) * 260, life: 0.95, full: 0.95, sharp: false, rocket: false });
   }
   private hurtAirship(b: Bullet) {
     const z = this.zep;
@@ -495,7 +525,9 @@ export class Sim {
     if (b.rocket) this.events.push({ type: 'blast', x: b.x, y: b.y });
     if (z.hp > 0) { this.events.push({ type: 'zepHit', by: b.owner, x: b.x, y: b.y, amount: Math.round(amount) }); return; }
     z.alive = false; z.wait = ZEP.again;
-    if (!this.over) this.planes[b.owner].score += POINTS.zep;
+    const w = this.planes[b.owner];
+    if (!this.over) w.score += POINTS.zep;
+    if (w.alive) { w.hp = MAX_HP; w.power = PRIZE.time; }
     for (let i = 0; i < 3; i++) this.drop(z.x + (i - 1) * 45, z.y + (this.rng() - 0.5) * 60);
     this.events.push({ type: 'zepDown', by: b.owner, x: z.x, y: z.y });
   }

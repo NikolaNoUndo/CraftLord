@@ -20,13 +20,15 @@ const ROWS: [keyof Tune, string, number, number, number][] = [
   ['boostDelay', 'Čekanje na boost', 0, 6, 0.1],
   ['fireDelay', 'Čekanje na pucanj', 0.05, 0.6, 0.01],
   ['heatTime', 'Pucanje do pregrevanja', 0.5, 8, 0.1],
+  ['coolTime', 'Hlađenje topa', 0.3, 6, 0.1],
+  ['respawn', 'Čekanje posle pada', 0.5, 8, 0.1],
   ['damage', 'Šteta po metku', 2, 40, 1],
   ['bulletSpeed', 'Brzina metka', 300, 1200, 10],
   ['bulletLife', 'Domet metka', 0.15, 1.2, 0.01],
   ['assist', 'Pomoć pri nišanjenju', 0, 4, 0.05],
   ['follow', 'Praćenje protivnika', 0, 1, 0.05],
 ];
-const KEY = 'craftlord-tune-6';
+const KEY = 'craftlord-tune-7';
 
 export function setupPanel() {
   const panel = document.getElementById('panel')!, rows = document.getElementById('rows')!, note = document.getElementById('note')!;

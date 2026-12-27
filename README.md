@@ -1,6 +1,6 @@
 # CraftLord
 
-3D igra sa avionima u pregledaču: solo protiv botova, kasnije i sa drugarima.
+3D igra sa avionima u pregledaču: solo protiv botova ili sa drugarima preko koda.
 
 ## Pokretanje
 
@@ -40,9 +40,17 @@ Partija traje 3 minuta, a pobeđuje ko ima najviše poena.
 | T | panel za podešavanje fizike |
 | P, M | pauza, zvuk |
 
+## Partija sa drugarima
+
+Jedan klikne **Napravi partiju** i pošalje kod od 4 znaka, ostali ga upišu i kliknu **Uđi**. Može i dok partija traje: igrač preuzima avion nekog bota. Ima mesta za 8.
+
+- Domaćin vodi partiju na svom računaru (`src/net/match.ts`), a gostu njegov računar predviđa let, pa avion sluša odmah. Ko je pogođen odlučuje samo domaćin.
+- Na sajtu se pregledači povezuju direktno (WebRTC). Da se pronađu, koristi se besplatni javni PeerJS server. Za svoj server: `VITE_MEETING_POINT=https://adresa/` pri pravljenju.
+- Unutar claude.ai igra koristi kanal stranice (`room`), pa svi moraju da budu prijavljeni i da imaju pristup artefaktu.
+
 ## Kvalitet slike
 
-U meniju je izbor Slika: **Auto** meri računar i sam bira, **Oštro** uvek crta svaki piksel, **Brzo** štedi sve što može. Nivoi su u `src/render/pace.ts`.
+U Podešavanjima je Grafika: **Auto** meri računar i sam bira, **Oštro** uvek crta svaki piksel, **Brzo** štedi sve što može. Nivoi su u `src/render/pace.ts`.
 
 ## Gde je šta
 
@@ -53,6 +61,8 @@ U meniju je izbor Slika: **Auto** meri računar i sam bira, **Oštro** uvek crta
   - `hd.ts` prikaz i kamera, `view.ts` praćenje aviona, `kit.ts` svetlo, `land.ts` teren i voda, `green.ts` šume, `village.ts` zgrade
   - `models.ts` avioni i cepelin, `clouds.ts` zapreminski oblaci, `pilot.ts` 3D pilot na panelu, `effects.ts` eksplozije i dim, `hud.ts` HUD
   - `map.ts` raspored mape (reka, putevi, sela, njive su na vrhu fajla), `pace.ts` kvalitet prema brzini računara
+- `src/net/`: partija preko mreže. `link.ts` veza, `match.ts` domaćin i gost, `pack.ts` pakovanje stanja
+- `test/net.test.ts`: partija preko dobre i loše mreže
 - `test/human.ts`: „igrač sa tastaturom” koji kasni i greši kao čovek; njime se proverava da li jurnjava ima smisla
 
 Stari izgledi (čist 2D, pixel, low poly) su u istoriji, na oznaci `stari-izgledi`.

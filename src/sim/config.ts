@@ -23,24 +23,25 @@ export const DEFAULTS = {
   boostTime: 0.5, //   how long one boost lasts, s
   boostDelay: 1.6, //   wait after a boost ends, s
   fireDelay: 0.13, //   wait between shots, s
-  heatTime: 1.7, //     seconds of steady fire before the guns overheat
+  heatTime: 2, //       seconds of steady fire before the guns overheat
+  coolTime: 1.1, //     hot guns to cold, s
+  respawn: 3.4, //      wait after being shot down, s
   bulletSpeed: 560,
   bulletLife: 0.31, //   short range: you have to get close
   damage: 8,  //        up close; half of that at the end of the range
   assist: 0.45, //      how much bullets bend towards a target, rad/s
-  follow: 0.6, //       how much of a target's movement the plane follows by itself, 0..1
+  follow: 0.5, //       how much of a target's movement the plane follows by itself, 0..1
 };
 
 export type Tune = typeof DEFAULTS;
 export const tune: Tune = { ...DEFAULTS };
 
 export const MAX_HP = 100;
-export const RESPAWN = 1.8;
 export const SHIELD = 1.4;
 export const HIT_RADIUS = 12;
+export const NET_RADIUS = 17; // for people who play over the network: they aim at a slightly older picture
 export const PICK_RADIUS = 24;
 export const MATCH_TIME = 180;
-export const COOL_TIME = 1.1; // hot guns to cold, s
 /** Holding on to a plane in front of you. It can shake you off with a roll, or run with boost and drift. */
 export const CHASE = { reach: 270, cone: 0.55, lose: 0.95, grab: 0.3, shaken: 0.7, pull: 1.3, calm: 0.35, gap: 115 };
 export const POINTS = { kill: 100, assist: 40, zep: 300 };
@@ -54,3 +55,5 @@ export const RAM_DAMAGE = 24;
 export const LOW_HP = 30; //     below this the plane burns and slows down
 export const WEAPON_TIME = 9;
 export const ZEP = { hp: 330, first: 18, again: 30, speed: 46, half: 62, side: 17 };
+/** Whoever shoots the airship down: life back to full at once and kept coming back, and double damage. */
+export const PRIZE = { time: 15, damage: 2, heal: 22 }; // s, times, life per second

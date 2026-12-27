@@ -70,7 +70,7 @@ test('shooting down a plane scores and it comes back', () => {
   e.x = p.x + 14; e.y = p.y - 120; e.h = 0; e.vx = 0; e.vy = -tune.cruise;
   p.input.fire = true; run(0.8);
   expect(e.alive).toBe(false); expect(p.kills).toBe(1); expect(p.score).toBe(POINTS.kill);
-  p.input.fire = false; run(2.2);
+  p.input.fire = false; run(tune.respawn + 0.2);
   expect(e.alive).toBe(true); expect(e.hp).toBe(MAX_HP);
 });
 
@@ -190,3 +190,15 @@ test('with keys only: chases last but are no gift, and skill decides the place',
   expect(mid.place).toBeGreaterThan(1.3); expect(mid.place).toBeLessThan(3.6); expect(mid.deaths).toBeLessThan(11);
   expect(pro.place).toBeLessThan(1.7); expect(mid.place).toBeGreaterThan(pro.place + 0.5); expect(low.place).toBeGreaterThan(mid.place + 1); expect(lazy.place).toBeGreaterThan(7);
 }, 120000);
+
+test('who brings the airship down gets full life and double damage for 15 seconds', () => {
+  const { s, p, run } = solo();
+  Object.assign(s.zep, { alive: true, x: p.x, y: p.y - 90, px: p.x, py: p.y - 90, h: Math.PI / 2, hp: 1, fireWait: 99 });
+  p.hp = 20; p.input.fire = true;
+  for (let i = 0; i < 60 && s.zep.alive; i++) s.step();
+  p.input.fire = false;
+  expect(s.zep.alive).toBe(false); expect(p.hp).toBe(MAX_HP); expect(p.power).toBeGreaterThan(14.9);
+  const hurt = () => { const e = s.add('E', true); Object.assign(e, { x: p.x, y: p.y - 60, h: Math.PI / 2, vx: 0, vy: 0, shield: 0 }); s.events.length = 0; s.bullets = [{ owner: p.id, x: e.x, y: e.y, px: e.x, py: e.y, vx: 0, vy: -1, life: 0.3, full: 0.3, sharp: false, rocket: false }]; s.step(); e.alive = false; e.respawn = 99; return s.events.flatMap((x) => (x.type === 'hit' && x.id === e.id ? [x.amount] : []))[0]; };
+  const strong = hurt(); run(15.2); expect(p.power).toBe(0);
+  expect(strong).toBe(hurt() * 2);
+});

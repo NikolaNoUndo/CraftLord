@@ -9,10 +9,10 @@ export class Controls {
   onKey: (code: string) => void = () => {};
 
   constructor(area: HTMLElement) {
-    const typing = (e: Event) => (e.target as HTMLElement).closest?.('#panel, #name');
+    const typing = (e: Event) => (e.target as HTMLElement).closest?.('#panel, input');
     addEventListener('keydown', (e) => {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
-      if (typing(e) && (e.code !== 'KeyT' || (e.target as HTMLElement).id === 'name')) return;
+      if (typing(e) && (e.code !== 'KeyT' || !(e.target as HTMLElement).closest('#panel'))) return;
       if (this.active && /^(Key[WASDEQ]|Space|Arrow.*)$/.test(e.code)) e.preventDefault();
       if (!e.repeat) this.onKey(e.code);
       this.keys.add(e.code);

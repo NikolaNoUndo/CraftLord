@@ -104,7 +104,7 @@ export const COATS: Coat[] = [
   { main: '#cf2e16', light: '#f6ead2', dark: '#5c1018' }, { main: '#2459c6', light: '#eef3fa', dark: '#0f2658' }, { main: '#6d3fc0', light: '#f0cf82', dark: '#2c1760' }, { main: '#1398b4', light: '#eef8f8', dark: '#083a50' },
   { main: '#bcc3ce', light: '#ffffff', dark: '#2f3a52' }, { main: '#f0b312', light: '#fff3cc', dark: '#231b18' }, { main: '#26305a', light: '#f0604a', dark: '#0f1226' }, { main: '#d8488a', light: '#fdf0ea', dark: '#6e1a44' },
 ];
-const NUMBER = [7, 2, 3, 4, 9, 5, 6, 8];
+export const NUMBER = [7, 2, 3, 4, 9, 5, 6, 8];
 /** Paint reflects only part of the light, so that white does not burn out. */
 const tone = (hex: string) => { const c = lin(hex); return c.multiplyScalar(1 / (1 + 0.95 * (c.r * 0.2126 + c.g * 0.7152 + c.b * 0.0722))); };
 

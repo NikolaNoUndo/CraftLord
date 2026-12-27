@@ -292,7 +292,7 @@ export class HdView extends View {
     this.sim = sim;
     fx.begin(dt);
     for (const p of sim.planes) {
-      const v = this.poses[p.id], glow = fx.light(v.x, v.y);
+      const v = this.poses[p.id], glow = fx.light(v.x, v.y) + (p.power > 0 ? 0.5 + 0.25 * Math.sin(uniforms.uTime.value * 8) : 0); // the airship's prize shines
       fx.trail(p, v, this.alt, dt);
       if (glow > 0) { const e = this.crafts[p.id].paint.emissive; e.r += glow * 0.5; e.g += glow * 0.24; e.b += glow * 0.08; }
     }

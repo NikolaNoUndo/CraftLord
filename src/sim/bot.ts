@@ -22,7 +22,7 @@ export class Bot {
   private tailed = 0; //  how long a person has been right behind
   private ready = 0; //   how long the guns have been on target
 
-  constructor(private sim: Sim, private me: Plane, private skill: number, private crew: Bot[] = []) {}
+  constructor(private sim: Sim, readonly me: Plane, private skill: number, private crew: Bot[] = []) {}
 
   think(dt: number) {
     const { sim, me, skill } = this, i = me.input;

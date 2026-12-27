@@ -1,11 +1,11 @@
 // The HUD: slanted plates of ink with bright bars. Colour always
 // means something: a pilot, a weapon, a skill, or how well your plane is doing.
-import { LOW_HP, MATCH_TIME, MAX_HP, PERFECT, RESPAWN, ROLL, WEAPON_TIME, WORLD, ZEP, tune, worth } from '../sim/config';
+import { LOW_HP, MATCH_TIME, MAX_HP, PERFECT, PRIZE, ROLL, WEAPON_TIME, WORLD, ZEP, tune, worth } from '../sim/config';
 import { type Plane, type Sim, type Weapon, angleTo, wrap } from '../sim/sim';
 import { type GameMap, LAND } from './map';
 import { PICK_COLOR, WEAPONS } from './colors';
 import type { HdView } from './hd';
-import { COATS } from './models';
+import { COATS, NUMBER } from './models';
 
 const INK = '#161c20', CREAM = '#fbf4e2', CORAL = '#d9483b', GOLD = '#f2b134', DIM = '#8e8d84', NONE = '#2b343a';
 const FINE = '#35d3e8', BAD = '#ff4338';
@@ -27,7 +27,7 @@ const spring = (t: number) => { const k = unit(t) - 1; return 1 + 2.7 * k * k * 
 const out = (t: number) => 1 - (1 - unit(t)) ** 3;
 
 // ---- icons: bold shapes in a box from -1 to 1 --------------------------------
-type Icon = 'boost' | 'drift' | 'roll' | Weapon;
+type Icon = 'boost' | 'drift' | 'roll' | 'power' | Weapon;
 const line = (c: CanvasRenderingContext2D, w: number, ...p: number[]) => { c.lineWidth = w; c.beginPath(); c.moveTo(p[0], p[1]); for (let i = 2; i < p.length; i += 2) c.lineTo(p[i], p[i + 1]); c.stroke(); };
 const solid = (c: CanvasRenderingContext2D, ...p: number[]) => { c.beginPath(); c.moveTo(p[0], p[1]); for (let i = 2; i < p.length; i += 2) c.lineTo(p[i], p[i + 1]); c.closePath(); c.fill(); };
 const round = (c: CanvasRenderingContext2D, x: number, y: number, w: number, tip: number) => { // one bullet, nose up
@@ -41,6 +41,7 @@ const ICONS: Record<Icon, (c: CanvasRenderingContext2D) => void> = {
     for (const s of [1, -1]) { c.save(); c.scale(s, s); c.lineWidth = 0.28; c.beginPath(); c.arc(0, 0, 0.76, 3.5, 5.6); c.stroke(); solid(c, 0.3, -0.36, 0.98, -0.1, 0.92, -0.86); c.restore(); }
     c.fillRect(-0.44, -0.11, 0.88, 0.22); c.beginPath(); c.arc(0, 0, 0.24, 0, 7); c.fill();
   },
+  power: (c) => { solid(c, 0.2, -1, -0.62, 0.16, -0.06, 0.16, -0.2, 1, 0.62, -0.22, 0.06, -0.22); },
   gun: (c) => { round(c, -0.38, 0.2, 0.27, 0.95); round(c, 0.38, 0.2, 0.27, 0.95); },
   triple: (c) => { for (const a of [-0.55, 0, 0.55]) { c.save(); c.translate(0, 0.75); c.rotate(a); round(c, 0, -0.65, 0.22, 0.85); c.restore(); } },
   rapid: (c) => { for (const [x, y] of [[-0.55, 0.3], [0, -0.05], [0.55, 0.3]]) round(c, x, y, 0.2, 0.75); line(c, 0.16, 0, 0.62, 0, 0.92); },
@@ -48,7 +49,7 @@ const ICONS: Record<Icon, (c: CanvasRenderingContext2D) => void> = {
 };
 
 interface Row { y: number; score: number; pop: number; hp: number }
-const start = () => ({ hp: 1, lost: 1, lostWait: 0, last: -1, hit: 9, heal: 9, mix: [1, 0, 0], low: 0, late: 0, boost: 1, drift: 1, roll: 1, gun: 1, ready: [9, 9, 9, 9], was: [1, 1, 1, 1], weapon: 'gun' as Weapon, weaponAge: 9, run: 0, runAge: 9, aim: -1, aimAge: 0, ring: 0, ringAt: 0, ringHit: 0, dead: 0, hint: '', hintAge: 0, second: -1, tick: 9, rear: 9, rearAt: undefined as unknown });
+const start = () => ({ hp: 1, lost: 1, lostWait: 0, last: -1, hit: 9, heal: 9, mix: [1, 0, 0], low: 0, late: 0, boost: 1, drift: 1, roll: 1, gun: 1, ready: [9, 9, 9, 9], was: [1, 1, 1, 1], weapon: 'gun' as Weapon, weaponAge: 9, powerAge: 9, run: 0, runAge: 9, aim: -1, aimAge: 0, ring: 0, ringAt: 0, ringHit: 0, dead: 0, hint: '', hintAge: 0, second: -1, tick: 9, rear: 9, rearAt: undefined as unknown });
 
 export const ranking = (sim: Sim) => [...sim.planes].sort((a, b) => b.score - a.score || a.deaths - b.deaths);
 
@@ -360,7 +361,7 @@ export class Hud {
       const k = spring(n.dead / 0.22), y = H * 0.4, w = (this.wide('OBOREN!', 58) + 100 * u) * k, h = 84 * u * k;
       this.plate(W / 2 - w / 2, y - h / 2, w, h, CORAL, true); this.word('OBOREN!', W / 2, y, 58 * Math.max(0.05, k), CREAM, 'center');
       const back = 'VRAĆAŠ SE ZA ' + Math.max(1, Math.ceil(me.respawn)), tw = this.wide(back, 18), b = tw + 134 * u, x = W / 2 - b / 2;
-      this.plate(x, y + 50 * u, b, 36 * u, INK, true); this.word(back, x + 24 * u, y + 68 * u, 18); this.blocks(x + tw + 38 * u, y + 62 * u, 72 * u, 12 * u, 4, 1 - me.respawn / RESPAWN, CREAM, NONE);
+      this.plate(x, y + 50 * u, b, 36 * u, INK, true); this.word(back, x + 24 * u, y + 68 * u, 18); this.blocks(x + tw + 38 * u, y + 62 * u, 72 * u, 12 * u, 4, 1 - me.respawn / tune.respawn, CREAM, NONE);
     }
     if (this.big && (this.big.left -= dt) > 0) {
       const age = 1.5 - this.big.left, col = this.big.color === '#ffc857' ? GOLD : this.big.color, s = Math.min(42, (W * 0.5) / u / this.big.text.length / 0.8);
@@ -392,7 +393,7 @@ export class Hud {
     const { ctx: c, now: n } = this, u = this.u * SCALE, hp = me.alive ? me.hp / MAX_HP : 0;
     // What just happened to the plane.
     if (n.last < 0) n.last = n.hp = n.lost = hp;
-    if (hp < n.last - 0.001) { n.hit = 0; n.lostWait = 0.45; } else if (hp > n.last + 0.001 && me.alive && n.last > 0) n.heal = 0;
+    if (hp < n.last - 0.001) { n.hit = 0; n.lostWait = 0.45; } else if (hp > n.last + 0.05 && me.alive && n.last > 0) n.heal = 0;
     n.last = hp; n.hit += dt; n.heal += dt;
     n.hp = hp < n.hp ? hp : n.hp + (hp - n.hp) * near(7);
     if ((n.lostWait -= dt) <= 0) n.lost = Math.max(n.hp, n.lost - dt * 0.55);
@@ -421,6 +422,11 @@ export class Hud {
     if (pulse > 0) { c.globalAlpha = pulse * 0.22; c.fillStyle = '#ff2a1f'; c.fillRect(30, 0, 150, PANEL); }
     if (!me.alive) { c.globalAlpha = 0.62; c.fillStyle = SHELL; c.fillRect(30, 0, 150, PANEL); }
     c.restore();
+
+    // The number painted on the wings, so you know your own plane from afar.
+    const num = String(NUMBER[me.id % NUMBER.length]);
+    this.block(33, PANEL - 41, 36, PANEL - 5, 7); c.fillStyle = SHELL; c.fill();
+    this.plain(num, at(51, PANEL - 23), PANEL - 22.5, 33, READY, 'center');
 
     // Life: thick at the start, thin where the drift bar begins.
     c.save();
@@ -472,17 +478,21 @@ export class Hud {
       cx += w + 5;
     });
 
-    // A found weapon: its own tag above, with the seconds left.
+    // A found weapon and the airship's prize: tags above, with the seconds left.
     if (me.weapon !== n.weapon) { n.weapon = me.weapon; n.weaponAge = 0; } else n.weaponAge += dt;
-    if (me.weapon !== 'gun') {
-      const k = out(n.weaponAge / 0.2), tint = PICK_COLOR[me.weapon], ending = me.weaponLeft < 2.5 && Math.sin(time * 16) > 0, h = 44, W = 214;
-      c.translate(PANEL * TILT - (1 - k) * 320, -h - 7); // carries on along the slant of the panel
+    n.powerAge = me.power > 0 ? n.powerAge + dt : 0;
+    const h = 44, W = 214, tag = (icon: Icon, text: string, tint: string, left: number, all: number, age: number) => {
+      const k = out(age / 0.2), ending = left < 2.5 && Math.sin(time * 16) > 0, up = (h + 7) * TILT;
+      c.translate(0, -h - 7); c.save(); c.translate(PANEL * TILT - (1 - k) * 320, 0); // carries on along the slant of the panel
       const go = (y: number) => (h - y) * TILT, slab = (a: number, y0: number, w: number, y1: number, r: number) => this.bent([a + go(y0), y0, r], [a + w + go(y0), y0, r], [a + w + go(y1), y1, r], [a + go(y1), y1, r]);
       slab(-4, 0, W + 8, h, 11); c.fillStyle = SHELL; c.fill();
-      slab(2, 6, 40, h - 6, 5); c.fillStyle = tint; c.fill(); this.icon(me.weapon, 22 + go(h / 2), h / 2, 11, '#ffffff');
-      this.plain(WEAPONS[me.weapon], 51 + go(15), 15, 16, '#ffffff'); this.plain(String(Math.ceil(me.weaponLeft)), W - 8 + go(20), 20, 24, ending ? '#ff6a55' : '#ffffff', 'right');
-      c.save(); slab(49, 28, 118, h - 7, 3); c.fillStyle = SLOT; c.fill(); c.clip(); c.fillStyle = ending ? '#e8230c' : tint; c.fillRect(49, 0, (118 + go(28)) * unit(me.weaponLeft / WEAPON_TIME), h); c.restore();
-    }
+      slab(2, 6, 40, h - 6, 5); c.fillStyle = tint; c.fill(); this.icon(icon, 22 + go(h / 2), h / 2, 11, '#ffffff');
+      this.plain(text, 51 + go(15), 15, 16, '#ffffff'); this.plain(String(Math.ceil(left)), W - 8 + go(20), 20, 24, ending ? '#ff6a55' : '#ffffff', 'right');
+      c.save(); slab(49, 28, 118, h - 7, 3); c.fillStyle = SLOT; c.fill(); c.clip(); c.fillStyle = ending ? '#e8230c' : tint; c.fillRect(49, 0, (118 + go(28)) * unit(left / all), h); c.restore();
+      c.restore(); c.translate(up, 0);
+    };
+    if (me.power > 0) tag('power', 'DUPLA ŠTETA', '#e59a0c', me.power, PRIZE.time, n.powerAge);
+    if (me.weapon !== 'gun') tag(me.weapon, WEAPONS[me.weapon], PICK_COLOR[me.weapon], me.weaponLeft, WEAPON_TIME, n.weaponAge);
     c.restore();
   }
   /** Upright text in panel units (the panel is already scaled). */
