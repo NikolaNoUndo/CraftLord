@@ -208,6 +208,22 @@ function ruin(k: number): Built {
   return make(out, [{ f: [], g: glowing(new THREE.ConeGeometry(0.8, 2.4, 7).toNonIndexed(), 1.5).translate(3.4, 1.7, 1.6) }], [[3.4, 3, 1.6]]);
 }
 
+/** Steps and a stone block for a statue, with flowers and four lamps around it. */
+export function plinth(h: number): Built {
+  const block = (r0: number, r1: number, tall: number, y: number, color = PALE, kind = STONE) => p(new THREE.CylinderGeometry(r0, r1, tall, 8, 1).rotateY(Math.PI / 8), kind, color, [0, y, 0], [0, 0, 0], r1);
+  const out: Geo[] = [block(15.5, 16, 5, -1.7, ROCK), block(12.4, 12.8, 1.2, 1.3, PALE), block(10, 10.3, 1.2, 2.4, '#ddd3c1'),
+    block(7, 7.9, h - 4.2, 3 + (h - 4.2) / 2, '#d5cab7'), block(8.4, 7.2, 0.7, h - 1.35, '#e4dbc9', PLAIN), block(8.2, 8.4, 0.7, h - 0.65, '#d9cfbc', PLAIN)];
+  const panes: Pane[] = [];
+  for (let i = 0; i < 4; i++) {
+    const a = i * Math.PI / 2 + Math.PI / 4, x = Math.cos(a) * 13.8, z = Math.sin(a) * 13.8;
+    out.push(p(cyl(0.28, 0.4, 6, 8), PLAIN, '#2f3a38', [x, 3.6, z]), p(cyl(0.7, 0.8, 0.5, 8), PLAIN, '#2f3a38', [x, 6.6, z]), p(new THREE.ConeGeometry(1, 0.9, 8), PLAIN, '#2f3a38', [x, 8.7, z]));
+    panes.push({ f: [], g: glowing(cyl(0.62, 0.5, 1.5, 8)).translate(x, 7.55, z) });
+    const b = i * Math.PI / 2;
+    for (let k = -2; k <= 2; k++) { const u = k * 1.5, bx0 = Math.cos(b) * 11.1 - Math.sin(b) * u, bz = Math.sin(b) * 11.1 + Math.cos(b) * u; out.push(orb(0.95, '#4f7f36', bx0, 2.2, bz, 0.8), p(new THREE.IcosahedronGeometry(0.55, 0), LEAF, ['#e2574c', '#f3c64f', '#f2ede2'][(k + 6 + i) % 3], [bx0, 3, bz])); }
+  }
+  return make(out, panes);
+}
+
 export function buildings(): Record<string, Built> {
   const cream = '#f4e8d2', sand = '#efd8b4', white = '#f0ebe2', rose = '#eccfb8';
   return {

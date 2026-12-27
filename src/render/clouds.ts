@@ -36,10 +36,12 @@ function heaps(x: number, z: number, few: number) {
 }
 
 /** Top and bottom of the clouds, and the height of the land, for every spot. */
-function cloudMap(land: (x: number, y: number) => number, keep: { x: number; y: number }[]) {
+function cloudMap(land: (x: number, y: number) => number, keep: { kind: string; x: number; y: number }[]) {
   const N = 576, raw = new Float32Array(N * N * 4), data = new Uint16Array(N * N * 4), half = THREE.DataUtils.toHalfFloat, edge = (v: number) => Math.min(WORLD, Math.max(0, v));
   // Small lone clouds over the land, never two on one spot.
   const lone = Array.from({ length: Math.round((WORLD / 520) ** 2) }, (_, k, n = Math.round((WORLD / 520) ** 2)) => ({ x: ((k * 0.618 + 0.13) % 1) * WORLD, z: ((k + 0.5) / n) * WORLD, r: 40 + DICE[k * 7] * 26, turn: DICE[k * 7 + 1] * 3, y: 88 + DICE[k * 7 + 2] * 30 }));
+  // None hangs between the player and the statue or the sign: those are seen from the south.
+  for (const p of keep) if (/statue|sign/.test(p.kind)) for (const c of lone) { const dx = c.x - p.x, dz = c.z - p.y - 70, d = Math.hypot(dx, dz) || 1; if (d < 250) { c.x += (dx / d) * (250 - d); c.z += (dz / d) * (250 - d); } }
   for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
     const x = ((i + 0.5) / N) * SPAN - REACH, z = ((j + 0.5) / N) * SPAN - REACH, a = Math.max(-x, x - WORLD), b = Math.max(-z, z - WORLD), far = a > 0 && b > 0 ? Math.hypot(a, b) : Math.max(a, b);
     let o = far;
@@ -147,7 +149,7 @@ export class Clouds {
   private quad: FullScreenQuad;
   private march: THREE.ShaderMaterial;
 
-  constructor(land: (x: number, y: number) => number, keep: { x: number; y: number }[]) {
+  constructor(land: (x: number, y: number) => number, keep: { kind: string; x: number; y: number }[]) {
     this.march = new THREE.ShaderMaterial({
       uniforms: { ...uniforms, field: { value: cloudMap(land, keep) }, billow: { value: billows() }, eye: { value: new THREE.Matrix4() }, at: { value: new THREE.Vector3() }, lens: { value: new THREE.Vector2() } },
       vertexShader: 'varying vec2 vUv; void main(){ vUv=uv; gl_Position=vec4(position.xy,0.,1.); }', fragmentShader: MARCH, depthTest: false, depthWrite: false,

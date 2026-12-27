@@ -59,6 +59,7 @@ U Podešavanjima je Grafika: **Auto** meri računar i sam bira, **Oštro** uvek 
 - `src/sim/sim.ts`: pravila igre, bez grafike (isti kod može na server za multiplayer)
 - `src/sim/bot.ts`: botovi; pritiskaju iste komande kao igrač
 - `src/render/`: crtanje
+- `src/render/monuments.ts`: bronzani trubač na trgu i tabla za Viču. Figuru pravi `tools/statue.py`, koji upisuje `src/art/trumpeter.ts`
   - `hd.ts` prikaz i kamera, `view.ts` praćenje aviona, `kit.ts` svetlo, `land.ts` teren i voda, `green.ts` šume, `village.ts` zgrade
   - `models.ts` avioni i cepelin, `clouds.ts` zapreminski oblaci, `effects.ts` eksplozije i dim, `hud.ts` HUD
   - `map.ts` raspored mape (reka, putevi, sela, njive su na vrhu fajla), `pace.ts` kvalitet prema brzini računara

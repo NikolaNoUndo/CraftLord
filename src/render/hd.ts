@@ -17,6 +17,7 @@ import { GLSL, L, SUN, dress, lin, model, part, uniforms } from './kit';
 import { type Land, makeLand } from './land';
 import { COATS, type Craft, airship, balloon, buildings, craft, crateBox, crateMaterial, sails, wave } from './models';
 import { wallMaterial } from './village';
+import { monuments } from './monuments';
 import { LEVELS, Pace, guess } from './pace';
 
 const CHUNK = 320; // props are grouped, so what is off screen costs nothing
@@ -261,12 +262,12 @@ this.scene.traverse((o) => {
 
   private addProps(map: GameMap) {
     const built = buildings(), rnd = noise(31), m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), tint = new THREE.Color();
-    this.scene.add(...grow(map, this.land));
+    this.scene.add(...grow(map, this.land), ...monuments(map.props, (x, y) => this.land.height(x, y)));
     const wall = wallMaterial(), lamp = new THREE.MeshBasicMaterial({ vertexColors: true, color: new THREE.Color(2.1, 2.1, 2.1) }), stacks: THREE.Vector3[] = [];
     const lists = new Map<string, { kind: string; at: THREE.Matrix4[]; tone: number[] }>();
     map.props.forEach((p, i) => {
       const r = rnd(i * 1.37, i * 0.73), wood = /tree|pine|rust/.test(p.kind), luck = Math.sin(i * 127.1 + 3.7) * 43758.5453, u = luck - Math.floor(luck);
-      if (wood || /bush|rock|hay/.test(p.kind)) return; // see green.ts
+      if (wood || /bush|rock|hay|statue|sign/.test(p.kind)) return; // see green.ts and monuments.ts
       const kind = p.kind.startsWith('tree') ? 'tree' + (i % 3) : p.kind.replace(/^(rust|bush|rock)\d/, '$1'), fixed = /castle|church|windmill/.test(kind);
       const s = wood ? 0.8 + u * 0.95 : /bush|rock|hay/.test(kind) ? 0.75 + r * 0.6 : 1;
       q.setFromAxisAngle(up, fixed ? 0 : /house|ruin/.test(kind) ? Math.round(r * 40) * 0.39 : u * 40);

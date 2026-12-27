@@ -135,8 +135,10 @@ export function buildMap(): GameMap {
   for (let k = 0; k < 8; k++) if (Math.abs(k - 3.5) > 1) props.push({ kind: pick('house', 6), x: castle.x + (k - 3.5) * 24, y: castle.y + 34 + Math.abs(k - 3.5) * 6 + r() * 10 });
   for (const [i, j] of [[28, 6], [66, 7], [6, 20], [52, 48], [50, 26], [30, 70], [84, 24], [70, 84], [6, 84], [47, 62]]) props.push({ kind: pick('ruin', 2), x: i * TILE, y: j * TILE });
   for (const f of PLOTS) for (let k = 0; k < 7; k++) { const x = (f.x0 + r() * (f.x1 - f.x0)) * TILE, y = (f.y0 + r() * (f.y1 - f.y0)) * TILE; if (ground(x, y) === LAND.crop) props.push({ kind: 'hay', x, y }); }
+  // The trumpeter stands in the middle of the village west of the bridge; the sign to Viča stands by the road into the village at the top.
+  props.push({ kind: 'statue', x: VILLAGES[6][0] * TILE + 12, y: VILLAGES[6][1] * TILE + 12 }, { kind: 'sign', x: VILLAGES[5][0] * TILE + 40, y: VILLAGES[5][1] * TILE + 100 });
   // Nothing may grow through buildings.
-  const solid = props.filter((p) => /castle|church|windmill|ruin|house/.test(p.kind));
+  const solid = props.filter((p) => /castle|church|windmill|ruin|house|statue|sign/.test(p.kind));
   const clear = props.filter((p) => !/tree|pine|rust|bush|hay|rock/.test(p.kind) || !solid.some((b) => {
     const wide = b.kind === 'castle' ? 40 : 15;
     return Math.abs(p.x - b.x) < wide && p.y > b.y - 14 && p.y < b.y + (b.kind === 'castle' ? 24 : 16);
